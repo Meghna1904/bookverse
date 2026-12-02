@@ -349,13 +349,13 @@ export default function PdfReader() {
     <div
       ref={wrapperRef}
       className={cn(
-        "flex min-h-screen flex-col",
+        "flex min-h-app flex-col",
         dark ? "reader-dark" : "reader-light bg-paper text-ink",
       )}
     >
       <header
         className={cn(
-          "sticky top-0 z-30 flex flex-wrap items-center gap-3 border-b px-4 py-2.5 backdrop-blur",
+          "sticky top-(--safe-area-top) z-30 flex flex-wrap items-center gap-3 border-b px-4 py-2.5 backdrop-blur",
           dark ? "border-white/10 bg-[#14120f]/95" : "border-border bg-background/95",
         )}
       >
@@ -590,7 +590,7 @@ export default function PdfReader() {
 
       <footer
         className={cn(
-          "sticky bottom-0 border-t px-4 py-2",
+          "sticky bottom-(--safe-area-bottom) border-t px-4 py-2",
           dark ? "border-white/10 bg-[#14120f]/95" : "border-border bg-background/95",
         )}
       >

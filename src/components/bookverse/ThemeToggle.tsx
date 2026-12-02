@@ -32,5 +32,19 @@ export function ThemeToggle({ className }: { className?: string }) {
 
 export function ThemedToaster() {
   const { theme } = useTheme();
-  return <Toaster theme={theme} position="top-right" />;
+  return (
+    <Toaster
+      theme={theme}
+      position="top-right"
+      offset={{
+        top: "calc(24px + var(--safe-area-top))",
+        right: "calc(24px + var(--safe-area-right))",
+      }}
+      mobileOffset={{
+        top: "calc(16px + var(--safe-area-top))",
+        right: "calc(16px + var(--safe-area-right))",
+        left: "calc(16px + var(--safe-area-left))",
+      }}
+    />
+  );
 }

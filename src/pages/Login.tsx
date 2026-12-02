@@ -38,7 +38,7 @@ export default function Login() {
   };
 
   return (
-    <main className="relative z-10 flex min-h-svh items-center justify-center px-4 py-10 sm:px-6">
+    <main className="relative z-10 flex min-h-[calc(100svh-var(--safe-area-top)-var(--safe-area-bottom))] items-center justify-center px-4 py-10 sm:px-6">
       <div className="w-full max-w-md">
         <header className="mb-8 text-center">
           <BrandMark className="mx-auto size-16" markClassName="size-10" />

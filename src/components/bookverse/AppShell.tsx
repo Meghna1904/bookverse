@@ -64,7 +64,7 @@ export function AppShell() {
 
   if (!data) {
     return (
-      <div className="flex min-h-screen flex-col items-center justify-center gap-4 px-6 text-center">
+      <div className="flex min-h-app flex-col items-center justify-center gap-4 px-6 text-center">
         <BrandMark />
         {error ? (
           <div className="max-w-xl space-y-2">
@@ -86,8 +86,8 @@ export function AppShell() {
   }
 
   return (
-    <div className="flex min-h-screen flex-col">
-      <header className="sticky top-0 z-40 border-b border-border/80 bg-background/95 shadow-[0_6px_24px_-22px_rgba(53,38,20,0.55)] backdrop-blur-md">
+    <div className="flex min-h-app flex-col">
+      <header className="sticky top-(--safe-area-top) z-40 border-b border-border/80 bg-background/95 shadow-[0_6px_24px_-22px_rgba(53,38,20,0.55)] backdrop-blur-md">
         <div className="page-shell flex h-[4.8rem] items-center justify-between gap-4">
           <NavLink to="/home" className="group flex min-w-0 items-center gap-3">
             <BrandMark />
