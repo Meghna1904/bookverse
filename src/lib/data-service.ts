@@ -621,18 +621,25 @@ export async function runMutation(name: string, args: any): Promise<any> {
       if (rating !== null && (!Number.isFinite(rating) || rating < 0.5 || rating > 5 || rating * 2 !== Math.round(rating * 2))) {
         throw new Error("Rating must be between half a star and five stars in half-star steps.");
       }
+      const previousPage = Math.max(0, Math.round(Number(record.currentPage) || 0));
+      const nextPage = Math.round(currentPage);
       result = await update("readingRecords", record.id, {
         status,
         mode,
         source,
         startDate: Math.round(startDate),
         completionDate: status === "completed" ? completionDate : null,
-        currentPage: Math.round(currentPage),
+        currentPage: nextPage,
         rating,
         review: String(values.review ?? "").trim() || null,
         notes: String(values.notes ?? "").trim() || null,
         updatedAt: timestamp,
       });
+      const editedPages = Math.max(0, nextPage - previousPage);
+      if (editedPages > 0) {
+        const editedDay = status === "completed" && completionDate !== null ? dayKey(completionDate) : dayKey(timestamp);
+        await upsertSession(record.bookId, record.documentId ?? null, editedPages, 0, editedDay, record.readerId);
+      }
       break;
     }
     case "books.startReading": {
@@ -661,7 +668,14 @@ export async function runMutation(name: string, args: any): Promise<any> {
     case "books.completeRecord": {
       const record = await one("readingRecords", args.recordId); if (!record) throw new Error("Reading record not found.");
       const book = await one("books", record.bookId);
-      result = await update("readingRecords", record.id, { status: "completed", completionDate: args.completionDate ?? timestamp, currentPage: book?.pageCount ?? record.currentPage, rating: args.rating, review: args.review ?? null, notes: args.notes ?? null, updatedAt: timestamp });
+      const finishedPage = Math.max(0, Math.round(Number(book?.pageCount ?? record.currentPage) || 0));
+      const previousPage = Math.max(0, Math.round(Number(record.currentPage) || 0));
+      const completionDate = Number(args.completionDate) > 0 ? Number(args.completionDate) : timestamp;
+      result = await update("readingRecords", record.id, { status: "completed", completionDate, currentPage: finishedPage, rating: args.rating, review: args.review ?? null, notes: args.notes ?? null, updatedAt: timestamp });
+      const finishedPages = Math.max(0, finishedPage - previousPage);
+      if (finishedPages > 0) {
+        await upsertSession(record.bookId, record.documentId ?? null, finishedPages, 0, dayKey(completionDate), record.readerId);
+      }
       await logActivity("finished", book?.title ?? "A book", "Finished reading", record.bookId); break;
     }
     case "books.removeReading": {
@@ -675,8 +689,12 @@ export async function runMutation(name: string, args: any): Promise<any> {
     case "books.markAsRead": {
       const book = await findOrCreateBook(args.book, true, Boolean(args.updateBookDetails));
       const readerIds = args.readerIds?.length ? args.readerIds : [readerId];
+      let markedPages = 0;
       for (const id of readerIds) {
         const old = (await records()).find((record) => record.bookId === book.id && record.readerId === id);
+        if (id === readerId) {
+          markedPages += Math.max(0, Math.round(Number(book.pageCount) || 0) - Math.max(0, Math.round(Number(old?.currentPage) || 0)));
+        }
         if (old) {
           await update("readingRecords", old.id, {
             status: "completed",
@@ -703,6 +721,9 @@ export async function runMutation(name: string, args: any): Promise<any> {
         }
         const wish = (await wishes()).find((item) => item.bookId === book.id && item.readerId === id);
         if (wish) await remove("wishlistItems", wish.id);
+      }
+      if (markedPages > 0) {
+        await upsertSession(book.id, null, markedPages, 0, dayKey(timestamp), readerId);
       }
       await logActivity("finished", book.title, "Marked as already read", book.id);
       result = book.id;
@@ -737,8 +758,11 @@ export async function runMutation(name: string, args: any): Promise<any> {
     case "wishlist.markAlreadyRead": {
       const book = await one("books", args.bookId); if (!book) throw new Error("Book not found.");
       const old = (await records()).find((record) => record.bookId === book.id && record.readerId === readerId);
+      const previousPage = Math.max(0, Math.round(Number(old?.currentPage) || 0));
       if (old) await update("readingRecords", old.id, { status: "completed", completionDate: timestamp, currentPage: book.pageCount ?? old.currentPage, rating: args.rating, review: args.review ?? null, updatedAt: timestamp });
       else await insert("readingRecords", { householdId: HOUSEHOLD_ID, bookId: book.id, readerId, mode: "individual", status: "completed", source: "physical", startDate: timestamp, completionDate: timestamp, currentPage: book.pageCount ?? 0, rating: args.rating, review: args.review ?? null, isSample: false, createdAt: timestamp, updatedAt: timestamp });
+      const alreadyReadPages = Math.max(0, Math.round(Number(book.pageCount) || 0) - previousPage);
+      if (alreadyReadPages > 0) await upsertSession(book.id, null, alreadyReadPages, 0, dayKey(timestamp), readerId);
       const wish = (await wishes()).find((item) => item.bookId === book.id && item.readerId === readerId); if (wish) await remove("wishlistItems", wish.id); result = true; break;
     }
     case "profiles.updateProfile": result = await update("profiles", readerId, args); break;
@@ -766,11 +790,11 @@ export async function runMutation(name: string, args: any): Promise<any> {
   return result;
 }
 
-async function upsertSession(bookId: string | null, documentId: string | null, pages: number, minutes: number, key?: string) {
+async function upsertSession(bookId: string | null, documentId: string | null, pages: number, minutes: number, key?: string, readerId: string = currentId()) {
   const date = key ?? dayKey();
-  const current = (await sessions()).find((session) => session.readerId === currentId() && session.bookId === bookId && session.documentId === documentId && session.dayKey === date);
+  const current = (await sessions()).find((session) => session.readerId === readerId && session.bookId === bookId && session.documentId === documentId && session.dayKey === date);
   if (current) await update("readingSessions", current.id, { pages: current.pages + pages, minutes: current.minutes + minutes, updatedAt: now() });
-  else await insert("readingSessions", { householdId: HOUSEHOLD_ID, readerId: currentId(), bookId, documentId, dayKey: date, pages, minutes, source: documentId ? "digital" : "physical", isSample: false, createdAt: now(), updatedAt: now() });
+  else await insert("readingSessions", { householdId: HOUSEHOLD_ID, readerId, bookId, documentId, dayKey: date, pages, minutes, source: documentId ? "digital" : "physical", isSample: false, createdAt: now(), updatedAt: now() });
 }
 
 async function checkIn(args: any) {
@@ -799,9 +823,11 @@ async function saveDocumentProgress(args: any) {
   if (old) await update("documentProgress", old.id, { lastPage, minutes: old.minutes + Math.max(0, args.minutes ?? 0), updatedAt: now() });
   else await insert("documentProgress", { documentId: doc.id, householdId: HOUSEHOLD_ID, readerId: currentId(), lastPage, totalPages: doc.totalPages, minutes: Math.max(0, args.minutes ?? 0), updatedAt: now() });
   await update("libraryDocuments", doc.id, { updatedAt: now() });
+  const reportedPages = Math.max(0, Math.round(Number(args.pagesRead) || 0));
   const pageAdvance = Math.max(0, lastPage - (old?.lastPage ?? 1));
-  if (pageAdvance > 0 || (args.minutes ?? 0) > 0) {
-    await upsertSession(doc.bookId ?? null, doc.id, pageAdvance, args.minutes ?? 0, args.dayKey);
+  const pagesLogged = Math.max(reportedPages, pageAdvance);
+  if (pagesLogged > 0 || (args.minutes ?? 0) > 0) {
+    await upsertSession(doc.bookId ?? null, doc.id, pagesLogged, args.minutes ?? 0, args.dayKey);
   }
   return { lastPage };
 }
@@ -815,6 +841,13 @@ async function completeDocument(args: any) {
   const payload = { status: "completed", completionDate: args.completionDate ?? now(), currentPage: doc.totalPages, rating: args.rating, review: args.review ?? null, notes: args.notes ?? null, source: "digital", documentId: doc.id, mode: "individual", updatedAt: now() };
   if (old) await update("readingRecords", old.id, payload);
   else await insert("readingRecords", { householdId: HOUSEHOLD_ID, bookId: book.id, readerId: currentId(), startDate: now(), isSample: false, createdAt: now(), ...payload });
+  const docProgress = (await rows("documentProgress")).find((row: Row) => row.documentId === doc.id && row.readerId === currentId());
+  const lastSavedPage = Math.max(1, Math.round(Number(docProgress?.lastPage) || 1));
+  const finishedPages = Math.max(0, Math.round(Number(doc.totalPages) || 0) - lastSavedPage);
+  if (finishedPages > 0) {
+    const completionStamp = Number(payload.completionDate) > 0 ? Number(payload.completionDate) : now();
+    await upsertSession(book.id, doc.id, finishedPages, 0, dayKey(completionStamp));
+  }
   await logActivity("finished", doc.title, "Finished a digital book", book.id, doc.id);
   return book.id;
 }
