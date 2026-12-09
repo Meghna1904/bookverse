@@ -1,11 +1,46 @@
 import tailwindcss from "@tailwindcss/vite";
 import react from "@vitejs/plugin-react";
 import path from "path";
-import { defineConfig } from "vite";
+import { defineConfig, loadEnv, type Plugin } from "vite";
+import { isAllowedPath, upstreamUrl } from "./api/bigbook";
+
+/** Dev-only stand-in for the Vercel function at /api/bigbook, so the key stays on the server. */
+function bigBookProxy(key?: string): Plugin {
+  return {
+    name: "big-book-dev-proxy",
+    configureServer(server) {
+      server.middlewares.use("/api/bigbook", async (request, response) => {
+        const url = new URL(request.url ?? "/", "http://localhost");
+        const path = url.searchParams.get("path") ?? "/search-books";
+        const reply = (status: number, body: unknown) => {
+          response.statusCode = status;
+          response.setHeader("content-type", "application/json");
+          response.end(JSON.stringify(body));
+        };
+        if (!key) return reply(500, { error: "BIGBOOK_API_KEY is not set." });
+        if (!isAllowedPath(path)) return reply(400, { error: "Unsupported path." });
+        try {
+          const upstream = await fetch(upstreamUrl(path, url.searchParams), {
+            headers: { "x-api-key": key },
+            signal: AbortSignal.timeout(9000),
+          });
+          response.statusCode = upstream.status;
+          response.setHeader("content-type", "application/json");
+          response.end(await upstream.text());
+        } catch {
+          reply(502, { error: "Big Book API is unavailable." });
+        }
+      });
+    },
+  };
+}
 
 // https://vite.dev/config/
-export default defineConfig({
-  plugins: [react(), tailwindcss()],
+export default defineConfig(({ mode }) => {
+  const env = loadEnv(mode, process.cwd(), "");
+
+  return {
+  plugins: [react(), tailwindcss(), bigBookProxy(env.BIGBOOK_API_KEY || process.env.BIGBOOK_API_KEY)],
   resolve: {
     alias: {
       "@": path.resolve(__dirname, "./src"),
@@ -91,4 +126,5 @@ export default defineConfig({
       overlay: false,
     },
   },
+  };
 });

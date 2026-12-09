@@ -1,5 +1,5 @@
 import { cn } from "@/lib/utils";
-import { coverPalette, initials, spinePalette } from "@/lib/bookverse";
+import { coverPalette, initials } from "@/lib/bookverse";
 import type { Id } from "@/lib/db-types";
 import { Check, Star } from "lucide-react";
 import { useEffect, useState, type ReactNode } from "react";
@@ -17,12 +17,14 @@ export function BookCover({
   coverUrl,
   className,
   imgClassName,
+  eager,
 }: {
   title: string;
   author?: string;
   coverUrl?: string | null;
   className?: string;
   imgClassName?: string;
+  eager?: boolean;
 }) {
   const [failed, setFailed] = useState(!coverUrl);
   useEffect(() => setFailed(!coverUrl), [coverUrl]);
@@ -30,6 +32,8 @@ export function BookCover({
 
   return (
     <div
+      data-cover-title={title}
+      data-cover-author={author}
       className={cn(
         "cover-shell relative aspect-[2/3] w-full rounded-[3px]",
         className,
@@ -42,7 +46,7 @@ export function BookCover({
         <img
           src={coverUrl}
           alt={`Cover of ${title}`}
-          loading="lazy"
+          loading={eager ? "eager" : "lazy"}
           className={cn("h-full w-full object-cover", imgClassName)}
           onError={() => setFailed(true)}
         />
@@ -75,90 +79,6 @@ export function BookCover({
         </div>
       )}
     </div>
-  );
-}
-
-function inkForSpine(color: string) {
-  const value = color.replace("#", "");
-  if (!/^[0-9a-f]{6}$/i.test(value)) return "#f7efdf";
-  const red = Number.parseInt(value.slice(0, 2), 16);
-  const green = Number.parseInt(value.slice(2, 4), 16);
-  const blue = Number.parseInt(value.slice(4, 6), 16);
-  const luminance = (0.299 * red + 0.587 * green + 0.114 * blue) / 255;
-  return luminance > 0.56 ? "#2f281f" : "#f7efdf";
-}
-
-export function BookSpine({
-  title,
-  author,
-  spineColor,
-  className,
-  style,
-  onClick,
-}: {
-  title: string;
-  author?: string;
-  spineColor?: string | null;
-  className?: string;
-  style?: React.CSSProperties;
-  onClick?: () => void;
-}) {
-  const palette = spinePalette(`${title}${author ?? ""}`);
-  const ink = spineColor ? inkForSpine(spineColor) : palette.ink;
-  const background = spineColor ?? palette.bg;
-  let hash = 0;
-  for (let index = 0; index < title.length; index += 1) {
-    hash = (hash * 31 + title.charCodeAt(index)) % 9973;
-  }
-  const goldFoil = hash % 3 === 0;
-  const foil = goldFoil ? "#c9ab6d" : ink;
-  const titleSize =
-    title.length > 38 ? "0.52rem" : title.length > 30 ? "0.58rem" : title.length > 22 ? "0.64rem" : "0.7rem";
-
-  return (
-    <button
-      type="button"
-      onClick={onClick}
-      title={author ? `${title} — ${author}` : title}
-      aria-label={`Open ${title}${author ? ` by ${author}` : ""}`}
-      className={cn(
-        "spine group flex h-full flex-col items-center justify-between px-1 py-2.5",
-        className,
-      )}
-      style={{ backgroundColor: background, color: ink, ...style }}
-    >
-      <span className="pointer-events-none relative z-10 flex flex-col items-center gap-[3px] opacity-80">
-        <span className="h-px w-4" style={{ backgroundColor: foil }} />
-        <span
-          className="size-[3px] rotate-45"
-          style={{ backgroundColor: foil, opacity: 0.9 }}
-        />
-        <span className="h-px w-4" style={{ backgroundColor: foil, opacity: 0.7 }} />
-      </span>
-
-      <span
-        className="spine-text relative z-10 max-h-full overflow-hidden leading-none font-medium tracking-[0.02em]"
-        style={{ fontSize: titleSize }}
-      >
-        {title}
-      </span>
-
-      {author ? (
-        <span
-          className="spine-author relative z-10 hidden max-h-[22%] overflow-hidden leading-none tracking-[0.14em] uppercase opacity-65 sm:block"
-          style={{ fontSize: "0.4rem" }}
-        >
-          {author}
-        </span>
-      ) : (
-        <span aria-hidden className="h-3" />
-      )}
-
-      <span className="pointer-events-none relative z-10 flex flex-col items-center gap-[2px] opacity-70">
-        <span className="h-px w-3" style={{ backgroundColor: foil }} />
-        <span className="h-px w-4" style={{ backgroundColor: foil, opacity: 0.6 }} />
-      </span>
-    </button>
   );
 }
 

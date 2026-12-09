@@ -1,8 +1,14 @@
-import { api } from "@/lib/data-api";
-import type { Id } from "@/lib/db-types";
+import { api, type DbRow, type QueryResultMap } from "@/lib/data-api";
+import { BookMapLink } from "@/components/bookverse/BookMapLink";
+import { toMapBook } from "@/lib/book-map";
+import { ReadingJourney } from "@/components/bookverse/ReadingJourney";
+import { JournalDisclosure, JournalTabs } from "@/components/bookverse/JournalMotion";
+import { EditionVolume } from "@/components/bookverse/EditionVolume";
+import { JournalRating } from "@/components/bookverse/JournalRating";
+import { BookBack } from "@/components/bookverse/BookTransitionBack";
 import {
+  Avatar,
   BookCover,
-  SectionHeading,
   Stars,
 } from "@/components/bookverse/primitives";
 import {
@@ -21,20 +27,28 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
-import { errorMessage, formatDate, formatDayKey, formatMinutes } from "@/lib/bookverse";
-import { cn } from "@/lib/utils";
-import { useMutation, useQuery } from "@/lib/data-hooks";
+import { errorMessage, formatDate, formatDayKey, formatMinutes, localDayKey, readingPercent } from "@/lib/bookverse";
+import { useMutation } from "@/lib/data-hooks";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
+import { motion, useReducedMotion } from "framer-motion";
+import { reveal, spring } from "@/lib/motion";
+import { editionArt, type EditionBook } from "@/lib/edition-art";
+import { coverPaletteFromImage, editionCoverUrl } from "@/lib/cover-palette";
+import { sessionPageCounts } from "@/lib/reading-pace";
 import {
-  ArrowLeft,
+  Bookmark,
   BookOpen,
-  CalendarDays,
+  ChartNoAxesCombined,
+  Ellipsis,
   FileText,
+  List,
   Loader2,
   PenLine,
-  Star,
+  Quote,
 } from "lucide-react";
-import { useState } from "react";
-import { Link, useParams } from "react-router";
+import { useEffect, useState, type CSSProperties, type Ref } from "react";
+import { Link } from "react-router";
 import { toast } from "sonner";
 
 function toDateInput(value?: number | null) {
@@ -62,12 +76,21 @@ type RecordEditDraft = {
   notes: string;
 };
 
-export default function BookDetail() {
-  const { bookId } = useParams<{ bookId: string }>();
-  const data = useQuery(
-    api.books.bookDetail,
-    bookId ? { bookId: bookId as Id<"books"> } : "skip",
-  );
+const sections = [
+  { value: "journey", label: "Journey", icon: <ChartNoAxesCombined aria-hidden size={16} /> },
+  { value: "history", label: "History", icon: <List aria-hidden size={16} /> },
+  { value: "review", label: "Review", icon: <Quote aria-hidden size={16} /> },
+];
+
+type DetailProps = {
+  preferredReader?: string;
+  coverRef: Ref<HTMLDivElement>;
+  onBack?: () => void;
+};
+
+export function BookJournal({ data, preferredReader, coverRef, onBack }: DetailProps & {
+  data: NonNullable<QueryResultMap["books.bookDetail"]>;
+}) {
   const startReading = useMutation(api.books.startReading);
   const updateBookDetails = useMutation(api.books.updateDetails);
   const updateReadingRecord = useMutation(api.books.updateRecord);
@@ -82,23 +105,18 @@ export default function BookDetail() {
   const [recordDraft, setRecordDraft] = useState<RecordEditDraft | null>(null);
   const [editingRecordId, setEditingRecordId] = useState<string | null>(null);
   const [savingEdit, setSavingEdit] = useState(false);
+  const [selectedRecordId, setSelectedRecordId] = useState<string>();
+  const [tab, setTab] = useState("journey");
+  const [coverTint, setCoverTint] = useState<{ url: string; color?: string }>();
+  const reduced = useReducedMotion();
+  const coverUrl = editionCoverUrl(data.coverUrl ?? data.book.coverUrl, data.book.isbn);
 
-  if (data === undefined) {
-    return <div className="h-96 animate-pulse rounded-lg bg-secondary/60" />;
-  }
-  if (data === null) {
-    return (
-      <div className="paper-panel rounded-lg px-6 py-16 text-center">
-        <h1 className="font-display text-2xl">This book is not on your shelves.</h1>
-        <p className="mt-2 text-sm text-muted-foreground">
-          Either it was removed, or it belongs to another household.
-        </p>
-        <Button asChild className="mt-5 rounded-full bg-forest text-primary-foreground">
-          <Link to="/shelf">Back to Our Shelf</Link>
-        </Button>
-      </div>
-    );
-  }
+  useEffect(() => {
+    if (!coverUrl) return;
+    let mounted = true;
+    void coverPaletteFromImage(coverUrl).then((color) => { if (mounted) setCoverTint({ url: coverUrl, color }); });
+    return () => { mounted = false; };
+  }, [coverUrl]);
 
   const { book, records, readers, wishes, documents, myUserId } = data;
   const nameFor = (id: string) =>
@@ -110,7 +128,14 @@ export default function BookDetail() {
     (record) => record.readerId === myUserId && record.status === "completed",
   );
   const totalPages = book.pageCount ?? 0;
-  const readerIds = new Set(records.map((record) => record.readerId));
+  const selected = records.find((record) => record._id === selectedRecordId)
+    ?? records.find((record) => record.readerId === preferredReader)
+    ?? myCompleted ?? records.find((record) => record.status === "completed") ?? myRecord ?? records[0];
+  const recordPageCount = documents.find((doc) => doc._id === selected?.documentId)?.totalPages ?? totalPages;
+  const volume: EditionBook = { title: book.title, author: book.author, coverUrl, isbn: book.isbn, format: book.format, pageCount: book.pageCount, spineColor: book.spineColor, genre: book.genre };
+  const coverAccent = coverTint?.url === coverUrl ? coverTint?.color ?? undefined : undefined;
+  const art = editionArt(volume, coverAccent);
+  const tint = coverAccent ?? art.accent ?? book.spineColor;
 
   const startMyRecord = async () => {
     setStarting(true);
@@ -217,314 +242,173 @@ export default function BookDetail() {
   };
 
   const finishRecord = myRecord ?? myCompleted;
+  const metadata = [
+    ["Genre", book.genre],
+    ["Language", book.language],
+    ["Pages", book.pageCount],
+    ["Published", [book.publishedYear, book.publisher].filter(Boolean).join(" · ")],
+    ["ISBN", book.isbn],
+    ["Series", book.series],
+    ["Format", book.format],
+  ].filter(([, value]) => value);
 
   return (
-    <div className="pb-6">
-      <Link
-        to="/shelf"
-        className="inline-flex items-center gap-2 text-[0.72rem] text-muted-foreground transition hover:text-foreground"
-      >
-        <ArrowLeft className="size-3.5" /> Back to Our Shelf
-      </Link>
-
-      <div className="mt-6 grid gap-10 lg:grid-cols-[300px_1fr]">
-        <div>
-          <div className="mx-auto w-full max-w-[240px] lg:max-w-none">
-            <BookCover
-              title={book.title}
-              author={book.author}
-              coverUrl={data.coverUrl ?? book.coverUrl}
-            />
-          </div>
-          <div className="mt-6 space-y-3 text-[0.78rem]">
-            <div className="flex justify-between gap-3 border-b border-border/60 pb-2">
-              <span className="text-muted-foreground">Genre</span>
-              <span className="text-right">{book.genre ?? "Unclassified"}</span>
-            </div>
-            <div className="flex justify-between gap-3 border-b border-border/60 pb-2">
-              <span className="text-muted-foreground">Language</span>
-              <span>{book.language ?? "—"}</span>
-            </div>
-            <div className="flex justify-between gap-3 border-b border-border/60 pb-2">
-              <span className="text-muted-foreground">Pages</span>
-              <span>{book.pageCount ?? "—"}</span>
-            </div>
-            <div className="flex justify-between gap-3 border-b border-border/60 pb-2">
-              <span className="text-muted-foreground">Published</span>
-              <span>
-                {book.publishedYear ?? "—"}
-                {book.publisher ? ` · ${book.publisher}` : ""}
-              </span>
-            </div>
-            {book.isbn ? (
-              <div className="flex justify-between gap-3 border-b border-border/60 pb-2">
-                <span className="text-muted-foreground">ISBN</span>
-                <span className="font-mono text-[0.7rem]">{book.isbn}</span>
-              </div>
-            ) : null}
-            {book.series ? (
-              <div className="flex justify-between gap-3 border-b border-border/60 pb-2">
-                <span className="text-muted-foreground">Series</span>
-                <span className="text-right">{book.series}</span>
-              </div>
-            ) : null}
-          </div>
-          {documents.length ? (
-            <div className="mt-5 space-y-2">
-              <p className="label-caps">Digital copies</p>
-              {documents.map((doc) => (
-                <Button
-                  key={doc._id}
-                  asChild
-                  variant="outline"
-                  className="w-full justify-start rounded-md text-[0.75rem]"
-                >
-                  <Link to={`/read/${doc._id}`}>
-                    <FileText className="mr-2 size-3.5" />
-                    Read the PDF ({doc.totalPages} pages)
-                  </Link>
-                </Button>
-              ))}
-            </div>
-          ) : null}
+    <div className="book-journal" data-title-type={art.type} style={tint ? { "--edition-accent": tint } as CSSProperties : undefined}>
+      <div className="journal-topline">
+        <BookBack onBack={onBack} />
+        <div className="journal-actions">
+          <BookMapLink book={toMapBook({ ...volume, _id: book._id })} />
+          <FavouriteBook key={`${myUserId}:${book._id}`} readerId={myUserId} bookId={book._id} />
+          <DropdownMenu modal={false}>
+            <DropdownMenuTrigger asChild>
+              <motion.button type="button" aria-label="Book actions" className="journal-icon"
+                whileTap={reduced ? undefined : { scale: 0.92 }} transition={spring}><Ellipsis size={20} /></motion.button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end" className="journal-popover"
+              onCloseAutoFocus={(event) => { if (bookEditOpen || recordEditOpen || reviewOpen) event.preventDefault(); }}>
+              <DropdownMenuItem onSelect={openBookEditor}><PenLine /> Edit book details</DropdownMenuItem>
+              {selected && <DropdownMenuItem onSelect={() => openRecordEditor(selected)}><BookOpen /> Edit reading record</DropdownMenuItem>}
+              {myCompleted && <DropdownMenuItem onSelect={() => setReviewOpen(true)}><Quote /> Edit my review</DropdownMenuItem>}
+            </DropdownMenuContent>
+          </DropdownMenu>
         </div>
+      </div>
 
-        <div>
-          <div className="flex flex-wrap items-center gap-2">
-            <p className="label-caps">{book.genre ?? "From your shelves"}</p>
-            {book.format === "digital" ? (
-              <span className="rounded-full border border-border px-2 py-0.5 text-[0.6rem] tracking-[0.12em] text-muted-foreground uppercase">
-                Digital
-              </span>
-            ) : null}
-          </div>
-          <h1 className="font-display mt-2 text-[2.3rem] leading-[1.02] text-balance sm:text-[2.8rem]">
-            {book.title}
+      <div className="journal-layout">
+        <motion.header className="journal-title" initial={reduced ? false : { opacity: 0, y: 5 }} animate={{ opacity: 1, y: 0 }} transition={reveal}>
+          {(book.genre || totalPages > 0) && <p className="journal-kicker">{[book.genre, totalPages > 0 && `${totalPages} pages`].filter(Boolean).join(" · ")}</p>}
+          <h1 tabIndex={-1} aria-label={book.title}>
+            {art.titleArtwork ? <img src={art.titleArtwork} alt="" /> : art.titleLines && art.titleLines.join(" ").toLowerCase() === book.title.trim().toLowerCase()
+              ? <><span>{art.titleLines[0]}</span>{" "}<strong>{art.titleLines[1]}</strong></> : book.title}
           </h1>
-          <p className="font-display-italic mt-1 text-lg text-muted-foreground">
-            {book.author}
-          </p>
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            className="mt-4 rounded-full"
-            onClick={openBookEditor}
-          >
-            <PenLine className="mr-2 size-3.5" /> Edit book details
-          </Button>
-          {book.description ? (
-            <p className="mt-5 max-w-2xl text-[0.88rem] leading-relaxed text-muted-foreground">
-              {book.description}
-            </p>
-          ) : null}
-
-          <div className="mt-6 flex flex-wrap gap-2">
-            {myRecord ? (
-              <>
-                <Button
-                  className="rounded-full bg-forest text-primary-foreground hover:bg-forest/90"
-                  onClick={() => setProgressOpen(true)}
-                >
-                  <BookOpen className="mr-2 size-4" />
-                  Continue at page {myRecord.currentPage}
-                </Button>
-                <Button
-                  variant="outline"
-                  className="rounded-full"
-                  onClick={() => setFinishOpen(true)}
-                >
-                  <Star className="mr-2 size-4" /> Mark finished
-                </Button>
-              </>
-            ) : null}
-            {myCompleted ? (
-              <Button
-                variant="outline"
-                className="rounded-full"
-                onClick={() => setReviewOpen(true)}
-              >
-                <PenLine className="mr-2 size-4" /> Edit my review
-              </Button>
-            ) : null}
-            {!readerIds.has(myUserId) ? (
-              <Button
-                className="rounded-full bg-forest text-primary-foreground hover:bg-forest/90"
-                onClick={startMyRecord}
-                disabled={starting}
-              >
-                {starting ? (
-                  <Loader2 className="mr-2 size-4 animate-spin" />
-                ) : (
-                  <BookOpen className="mr-2 size-4" />
-                )}
-                Start my own reading record
-              </Button>
-            ) : null}
-          </div>
-
-          {wishes.length ? (
-            <div className="mt-6 rounded-md border border-gold/30 bg-gold/8 px-4 py-3">
-              <p className="label-caps">On the wishlist</p>
-              <p className="mt-1 text-[0.8rem]">
-                Wanted by{" "}
-                {wishes
-                  .map((wish) => `${nameFor(wish.readerId)} (${wish.priority})`)
-                  .join(", ")}
+          <p className="journal-byline">{book.author}</p>
+          {selected && (
+            <motion.div key={selected._id} className="edition-record" initial={reduced ? false : { opacity: 0, y: 4 }} animate={{ opacity: 1, y: 0 }} transition={reveal}>
+              <JournalRating recordId={selected._id} value={selected.rating} revision={selected.updatedAt} editable={selected.readerId === myUserId && selected.status === "completed"} />
+              <p className="edition-record-meta">
+                <strong>{selected.status === "completed" ? "Completed" : "In progress"}</strong>
+                {selected.startDate && <span>{formatDate(selected.startDate)}{selected.completionDate && ` – ${formatDate(selected.completionDate)}`}</span>}
               </p>
-              {wishes.find((wish) => wish.note) ? (
-                <p className="mt-1 text-[0.75rem] text-muted-foreground italic">
-                  “{wishes.find((wish) => wish.note)?.note}”
-                </p>
-              ) : null}
-            </div>
-          ) : null}
+              {selected.review && (
+                <div className="edition-excerpt">
+                  <p>“{selected.review}”</p>
+                  <JournalDisclosure label="Read full review"><blockquote>{selected.review}</blockquote></JournalDisclosure>
+                </div>
+              )}
+            </motion.div>
+          )}
+        </motion.header>
 
-          <div className="mt-9">
-            <SectionHeading
-              eyebrow="Reading records"
-              title="Who read it, and what they thought."
-              description="Each reader keeps a separate record inside this one book."
-            />
-            <div className="mt-4 space-y-4">
-              {records.map((record) => (
-                <article key={record._id} className="paper-card rounded-lg p-5">
-                  <div className="flex flex-wrap items-start justify-between gap-3">
-                    <div>
-                      <p className="font-display text-lg">
-                        {nameFor(record.readerId)}
-                        {record.readerId === myUserId ? " (you)" : ""}
-                      </p>
-                      <p className="mt-0.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-[0.68rem] text-muted-foreground">
-                        <span className="capitalize">{record.mode} reading</span>
-                        <span>·</span>
-                        <span className="capitalize">{record.source} copy</span>
-                        <span>·</span>
-                        <span
-                          className={cn(
-                            "inline-flex items-center gap-1",
-                            record.status === "completed" ? "text-olive" : "text-terracotta",
-                          )}
-                        >
-                          <span className="size-1.5 rounded-full bg-current" />
-                          {record.status === "completed" ? "Completed" : "Reading"}
-                        </span>
-                      </p>
-                    </div>
-                    {record.rating ? (
-                      <div className="text-right">
-                        <Stars value={record.rating} />
-                        <p className="mt-1 text-[0.65rem] text-muted-foreground">
-                          {record.rating} / 5
-                        </p>
-                      </div>
-                    ) : (
-                      <span className="text-[0.68rem] text-muted-foreground italic">
-                        Not yet rated
-                      </span>
-                    )}
-                  </div>
-
-                  <div className="mt-4 grid gap-3 text-[0.75rem] sm:grid-cols-3">
-                    <div className="flex items-center gap-2">
-                      <CalendarDays className="size-3.5 text-muted-foreground" />
-                      <span>
-                        Started {formatDate(record.startDate)}
-                      </span>
-                    </div>
-                    <div className="flex items-center gap-2">
-                      <BookOpen className="size-3.5 text-muted-foreground" />
-                      <span>
-                        {record.currentPage}
-                        {totalPages ? ` of ${totalPages}` : ""} pages
-                      </span>
-                    </div>
-                    <div className="flex items-center gap-2">
-                      <Star className="size-3.5 text-muted-foreground" />
-                      <span>
-                        {record.completionDate
-                          ? `Finished ${formatDate(record.completionDate)}`
-                          : "In progress"}
-                      </span>
-                    </div>
-                  </div>
-
-                  {record.review ? (
-                    <blockquote className="mt-4 border-l-2 border-gold/60 pl-4 text-[0.83rem] leading-relaxed text-foreground/90 italic">
-                      {record.review}
-                    </blockquote>
-                  ) : record.status === "completed" ? (
-                    <p className="mt-4 text-[0.75rem] text-muted-foreground italic">
-                      No review written for this one.
-                    </p>
-                  ) : null}
-
-                  <div className="mt-4 flex flex-wrap justify-end gap-2">
-                    <Button
-                      size="sm"
-                      variant="ghost"
-                      className="h-7 text-[0.7rem]"
-                      onClick={() => openRecordEditor(record)}
-                    >
-                      <PenLine className="mr-1.5 size-3.5" /> Edit reading record
-                    </Button>
-                    {record.readerId === myUserId && record.status === "completed" ? (
-                      <Button
-                        size="sm"
-                        variant="ghost"
-                        className="h-7 text-[0.7rem]"
-                        onClick={() => setReviewOpen(true)}
-                      >
-                        <PenLine className="mr-1.5 size-3.5" /> Edit review
-                      </Button>
-                    ) : null}
-                  </div>
-                </article>
-              ))}
-              {records.length === 0 ? (
-                <p className="paper-panel rounded-lg px-5 py-8 text-center text-[0.8rem] text-muted-foreground">
-                  No reading records yet. Start one to begin tracking pages.
-                </p>
-              ) : null}
-            </div>
+        <aside className="journal-book">
+          <div className="journal-visual">
+            <EditionVolume book={volume} coverRef={coverRef} />
           </div>
-
-          {data.history.length ? (
-            <div className="mt-8">
-              <SectionHeading
-                eyebrow="Reading history"
-                title="The days that made up this book."
-                description="Every counted session for this title, newest first."
-              />
-              <ul className="paper-card mt-4 divide-y divide-border/60 rounded-lg px-5 py-2">
-                {data.history.map((session) => (
-                  <li
-                    key={session._id}
-                    className="flex flex-wrap items-center justify-between gap-2 py-2.5 text-[0.75rem]"
-                  >
-                    <span className="text-muted-foreground">
-                      <span className="text-foreground">
-                        {nameFor(session.readerId)}
-                      </span>{" "}
-                      read on {formatDayKey(session.dayKey)}
-                    </span>
-                    <span className="flex items-center gap-3 text-muted-foreground">
-                      <span>{session.pages} pages</span>
-                      {session.minutes ? <span>{formatMinutes(session.minutes)}</span> : null}
-                      <span className="rounded-full border border-border px-1.5 py-0.5 text-[0.55rem] tracking-[0.1em] uppercase">
-                        {session.source}
-                      </span>
-                    </span>
-                  </li>
-                ))}
+          <div className="journal-edition">
+            <JournalDisclosure label="About this edition">
+              {book.description && <p className="journal-synopsis">{book.description}</p>}
+              {metadata.length > 0 && <dl className="journal-bibliography">
+                {metadata.map(([label, value]) => <div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}
+              </dl>}
+              {wishes.length > 0 && <div className="journal-wishes">
+                <strong>On the wishlist</strong>
+                {wishes.map((wish) => <p key={wish._id}>{nameFor(wish.readerId)} · {wish.priority}{wish.note && ` · “${wish.note}”`}</p>)}
+              </div>}
+              {!book.description && !metadata.length && !wishes.length && <p className="journal-synopsis">No edition details recorded.</p>}
+            </JournalDisclosure>
+            {documents.length > 0 && <JournalDisclosure label="Digital copies">
+              <ul className="journal-downloads">
+                {documents.map((doc) => <li key={doc._id}><Link to={`/read/${doc._id}`}><FileText size={16} aria-hidden /> Read PDF · {doc.totalPages} pages</Link></li>)}
               </ul>
+            </JournalDisclosure>}
+          </div>
+        </aside>
+
+        <div className="journal-desk">
+          {(records.length > 1 || myRecord) && (
+            <div className="journal-reader-row">
+              {records.length > 1 && <div className="journal-readers" role="group" aria-label="Reading records">
+                {records.map((record) => {
+                  const reader = readers.find((person) => person.userId === record.readerId);
+                  const name = reader?.displayName ?? "Reader";
+                  return (
+                    <motion.button key={record._id} type="button" className="journal-reader"
+                      aria-pressed={record._id === selected?._id}
+                      whileTap={reduced ? undefined : { scale: 0.96 }} transition={spring}
+                      onClick={() => setSelectedRecordId(record._id)}>
+                      <Avatar name={name} src={reader?.avatarUrl} className="size-6" />
+                      <span>{name}</span>
+                    </motion.button>
+                  );
+                })}
+              </div>}
+              {myRecord ? (
+                <div className="journal-reading-actions">
+                  <Button size="sm" className="journal-primary" onClick={() => setProgressOpen(true)}>Update my progress</Button>
+                  <Button size="sm" variant="ghost" onClick={() => setFinishOpen(true)}>Mark finished</Button>
+                </div>
+              ) : null}
             </div>
-          ) : null}
+          )}
+          {!myRecord && !myCompleted && (
+            <div className="journal-reading-actions mb-4">
+              <Button size="sm" className="journal-primary" onClick={startMyRecord} disabled={starting}>
+                {starting ? <Loader2 aria-hidden size={15} className="animate-spin" /> : <BookOpen aria-hidden size={15} />}
+                Start my reading record
+              </Button>
+            </div>
+          )}
+
+          <JournalTabs label="Book journal" options={sections} value={tab} onChange={setTab}>
+            {tab === "journey" && (
+              <>
+                <div className="journal-section-head">
+                  <div>
+                    <h2>Reading Journey</h2>
+                  </div>
+                  {selected && <div className="journal-record-state">
+                    <span className="capitalize">{selected.mode} · {selected.source}</span>
+                  </div>}
+                </div>
+                {selected?.status === "completed" ? (
+                  <ReadingJourney key={selected._id} intervals={selected.pace}
+                    pageCount={recordPageCount || null}
+                    startedDay={selected.startDate ? localDayKey(new Date(selected.startDate)) : null}
+                    finishedDay={selected.completionDate ? localDayKey(new Date(selected.completionDate)) : null} />
+                ) : selected ? (
+                  <div className="journal-sheet journal-current">
+                    <p><strong>{selected.currentPage}</strong> {recordPageCount ? `of ${recordPageCount} pages` : "pages read"}</p>
+                    {recordPageCount > 0 && <div role="progressbar" aria-label="Reading progress" aria-valuemin={0} aria-valuemax={100} aria-valuenow={readingPercent(selected.currentPage, recordPageCount)}>
+                      <motion.span initial={reduced ? false : { scaleX: 0 }} animate={{ scaleX: readingPercent(selected.currentPage, recordPageCount) / 100 }} transition={reveal} />
+                    </div>}
+                    <p className="text-muted-foreground">The full journey appears when the book is finished.</p>
+                  </div>
+                ) : <p className="journal-empty">No reading records for this book yet.</p>}
+              </>
+            )}
+            {tab === "history" && (
+              <BookHistory key={selected?._id ?? "all"} history={data.history.filter((session) => !selected || session.readerId === selected.readerId)} nameFor={selected ? undefined : nameFor} />
+            )}
+            {tab === "review" && (
+              <>
+                <div className="journal-section-head"><h2>Review</h2></div>
+                <div className="journal-sheet journal-review">
+                  {selected?.rating ? <div className="journal-rating"><Stars value={selected.rating} size={19} /><span>{selected.rating} / 5</span></div> : null}
+                  {selected?.review ? <blockquote>{selected.review}</blockquote> : <p className="text-muted-foreground">No review has been written.</p>}
+                  {selected?.readerId === myUserId && selected?.notes && (
+                    <JournalDisclosure label="My private notes"><p className="journal-notes">{selected.notes}</p></JournalDisclosure>
+                  )}
+                  {selected?.readerId === myUserId && selected?.status === "completed" && (
+                    <Button size="sm" variant="outline" className="mt-4" onClick={() => setReviewOpen(true)}><PenLine size={14} />{selected.review ? "Edit my review" : "Write a review"}</Button>
+                  )}
+                </div>
+              </>
+            )}
+          </JournalTabs>
         </div>
       </div>
 
       <Dialog open={bookEditOpen} onOpenChange={setBookEditOpen}>
-        <DialogContent className="max-h-[92vh] overflow-y-auto bg-card sm:max-w-2xl">
+        <DialogContent className="journal-modal max-h-[92vh] overflow-y-auto bg-card sm:max-w-2xl">
           <DialogHeader>
             <p className="label-caps">Book details</p>
             <DialogTitle className="font-display text-2xl">Edit this book</DialogTitle>
@@ -623,7 +507,7 @@ export default function BookDetail() {
       </Dialog>
 
       <Dialog open={recordEditOpen} onOpenChange={setRecordEditOpen}>
-        <DialogContent className="max-h-[92vh] overflow-y-auto bg-card sm:max-w-lg">
+        <DialogContent className="journal-modal max-h-[92vh] overflow-y-auto bg-card sm:max-w-lg">
           <DialogHeader>
             <p className="label-caps">Reading record</p>
             <DialogTitle className="font-display text-2xl">Edit reading details</DialogTitle>
@@ -725,5 +609,65 @@ export default function BookDetail() {
         />
       ) : null}
     </div>
+  );
+}
+
+function FavouriteBook({ readerId, bookId }: { readerId: string; bookId: string }) {
+  const key = `bookverse-favourite:${readerId}:${bookId}`;
+  const [saved, setSaved] = useState(() => {
+    try { return localStorage.getItem(key) === "true"; }
+    catch { return false; }
+  });
+  const reduced = useReducedMotion();
+  const toggle = () => {
+    setSaved(!saved);
+    try {
+      if (saved) localStorage.removeItem(key);
+      else localStorage.setItem(key, "true");
+    } catch {
+      // The control still works for the current visit when storage is unavailable.
+    }
+  };
+  return (
+    <Tooltip delayDuration={300}>
+      <TooltipTrigger asChild>
+        <motion.button type="button" className="journal-icon journal-favourite" aria-pressed={saved} aria-label="Favourite book"
+          whileTap={reduced ? undefined : { scale: 0.88 }} transition={spring} onClick={toggle}>
+          <Bookmark aria-hidden size={18} />
+        </motion.button>
+      </TooltipTrigger>
+      <TooltipContent sideOffset={7} className="journal-tooltip">{saved ? "Remove from favourites" : "Mark as a favourite"}</TooltipContent>
+    </Tooltip>
+  );
+}
+
+function BookHistory({ history, nameFor }: { history: DbRow[]; nameFor?: (readerId: string) => string }) {
+  const [limit, setLimit] = useState(10);
+  return (
+    <>
+      <div className="journal-section-head"><div><h2>Reading History</h2><p>The original entries, newest first.</p></div></div>
+      {history.length ? (
+        <div className="journal-sheet journal-history">
+          <ol>
+            {history.slice(0, limit).map((row) => {
+              const { daily, checkpoint, credited, recorded } = sessionPageCounts({
+                pages: row.pages, dailyPages: row.dailyPages, completionPages: row.completionPages,
+              });
+              return (
+                <li key={row._id}>
+                  <div>
+                    <time dateTime={row.dayKey}>{formatDayKey(row.dayKey)}</time>
+                    <p>{nameFor && `${nameFor(row.readerId)} · `}{daily > 0 && checkpoint > 0 ? `${daily} pages dated · ${checkpoint} at checkpoint` : daily > 0 ? "Dated reading log" : checkpoint > 0 ? "Progress checkpoint" : credited ? "Marked finished" : "Reading time"}</p>
+                    {credited > 0 && <p>{credited} pages credited at completion</p>}
+                  </div>
+                  <div>{recorded > 0 && <strong>{recorded} pages logged</strong>}<p>{row.source}{row.minutes > 0 && ` · ${formatMinutes(row.minutes)}`}</p></div>
+                </li>
+              );
+            })}
+          </ol>
+          {limit < history.length && <Button variant="ghost" className="mt-2" onClick={() => setLimit(limit + 10)}>Show older entries</Button>}
+        </div>
+      ) : <p className="journal-empty">No reading history recorded.</p>}
+    </>
   );
 }

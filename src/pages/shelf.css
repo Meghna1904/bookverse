@@ -1,0 +1,87 @@
+.shelf-page { max-width: 70rem; margin-inline: auto; padding-bottom: 1.8rem; }
+.shelf-heading { display: flex; align-items: center; justify-content: space-between; gap: .6rem; margin-bottom: .72rem; }
+.shelf-heading h1 { font: 500 clamp(2rem, 5vw, 3.5rem)/1 "Cormorant Garamond", Georgia, serif; letter-spacing: -.035em; }
+.shelf-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: .45rem .6rem; padding: .55rem 0 .7rem; border-top: 1px solid var(--border); }
+.shelf-toolbar button, .shelf-toolbar select { min-height: 2.45rem; }
+.shelf-search { display: flex; align-items: center; gap: .5rem; padding-left: .62rem; flex: 1 1 13rem; min-width: 0; max-width: 27rem; border: 1px solid var(--border); border-radius: .33rem; background: var(--card); color: var(--muted-foreground); }
+.shelf-search input { border: 0; background: none; box-shadow: none; }
+.shelf-search input:focus-visible { outline-offset: -2px; }
+.shelf-toolbar-group { display: flex; align-items: center; flex-wrap: wrap; gap: .15rem; }
+.shelf-toolbar-group button, .shelf-sort select { display: inline-flex; gap: .3rem; justify-content: center; align-items: center; padding: .25rem .58rem; font-size: .74rem; color: var(--muted-foreground); border: 1px solid transparent; border-radius: .3rem; white-space: nowrap; transition: color .15s, background-color .15s; }
+.shelf-sort select { appearance: auto; background: var(--card); color: var(--foreground); border-color: var(--border); }
+.shelf-toolbar-group button:not(:disabled):hover, .shelf-toolbar-group button[aria-pressed=true] { color: var(--foreground); background: var(--secondary); border-color: var(--border); }
+.shelf-toolbar-group button:disabled { opacity: .5; }
+.shelf-toolbar-group button:active:not(:disabled) { scale: .97; }
+.shelf-mode-note { margin: 0 0 .55rem; color: var(--muted-foreground); font-size: .75rem; }
+.shelf-page :is(button, a, select):focus-visible, .shelf-preview :is(button, a):focus-visible { outline: 2px solid var(--gold); outline-offset: 3px; }
+.shelf-page .wood-bookcase { margin: 0; --wood-noise: none; }
+.shelf-top-display {
+  --doll-group-width: clamp(10.75rem, 31vw, 17rem);
+  position: relative;
+  z-index: 2;
+  width: min(82%, var(--doll-group-width));
+  /* The bottom of the pot is the seating line. The dolls' feet hang past it. */
+  aspect-ratio: 1470 / 774;
+  margin: .35rem auto 0;
+  pointer-events: none;
+}
+.shelf-top-display img {
+  position: absolute;
+  inset: 0 auto auto 0;
+  display: block;
+  width: 100%;
+  height: auto;
+  filter: drop-shadow(0 4px 4px #24150b50);
+  user-select: none;
+}
+.shelf-page .wood-interior { background: radial-gradient(ellipse at 45% 0, #d69b5440, transparent 67%), linear-gradient(#34251b, #2c2018 58%, #261a14); }
+.shelf-page .wood-bookcase::before, .shelf-page .wood-interior::before, .shelf-page .wood-board::after { opacity: .18; }
+.shelf-placeholder { min-height: 12rem; display: grid; place-items: center; color: #f3e2c4; }
+.shelf-reader-display { position: relative; z-index: 1; min-width: 0; align-self: start; padding: .28rem .25rem .55rem; }
+.shelf-reader-display .reader-plaque-row { padding: .45rem 0 .4rem; }
+.shelf-reader-display .wood-nameplate { display: flex; flex-direction: column; padding-block: .24rem; }
+.shelf-reader-display .wood-nameplate-label { color: #57432b; }
+.shelf-pair[data-single=true] { grid-template-columns: minmax(0, 1fr); }
+.shelf-display-row { display: flex; align-items: end; padding-inline: .55rem; padding-top: .55rem; gap: 3px; min-width: max-content; }
+.shelf-display-spine { min-height: 15rem; }
+.shelf-display-cover { display: block; width: 100%; border-radius: 3px; }
+.shelf-display-row.shelf-display-cover { display: flex; min-height: 11.4rem; gap: 10px; }
+.shelf-display-stacks { min-height: 13.2rem; gap: 14px; }
+.shelf-display-pile { display: flex; flex-direction: column-reverse; align-items: center; gap: 2px; }
+.shelf-display-pile .shelf-display-volume { width: 100%; }
+.shelf-display-volume { position: relative; flex-shrink: 0; min-width: 0; }
+.shelf-display-volume:hover, .shelf-display-volume:focus-within { z-index: 2; }
+.shelf-display-handle { width: 100%; height: 100%; }
+.shelf-display-handle[draggable=true], .shelf-display-handle[draggable=true] button { cursor: grab; }
+.shelf-display-handle img { -webkit-user-drag: none; }
+.shelf-preview-button { position: absolute; z-index: 3; inset: auto .15rem .25rem auto; display: grid; place-items: center; min-width: 1.45rem; min-height: 1.45rem; border: 1px solid #efe0bb60; border-radius: 999px; background: #271f19ec; color: #efe0bb; opacity: 0; transition: opacity .16s ease-out; }
+.shelf-display-volume:is(:hover, :focus-within) .shelf-preview-button { opacity: 1; }
+@media (hover: none) { .shelf-preview-button { opacity: 1; min-height: 1.65rem; } }
+.shelf-display-volume[data-leaning=true] .book-spine { rotate: 2deg; transform-origin: bottom center; }
+.shelf-display-volume[data-dragging=true] { opacity: .52; }
+.shelf-display-volume[data-drop=true]::after { content: ""; pointer-events: none; position: absolute; z-index: 4; inset: 0 auto 0 -2px; width: 2px; border-radius: 5px; background: #f0cf8e; }
+.shelf-flat-spine { position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%) rotate(90deg); }
+.shelf-paint-highlight { outline: 1px solid #dfbb70; outline-offset: 1px; }
+.shelf-catalogue { padding: .3rem .55rem; }
+.shelf-catalogue-row { display: flex; gap: .62rem; width: 100%; align-items: center; min-height: 3rem; text-align: left; color: #f0dfc0; padding: .35rem .2rem; border-bottom: 1px solid #b4915e4a; }
+.shelf-catalogue-row .cover-shell { width: 1.64rem; flex: 0 0 1.64rem; }
+.shelf-catalogue-row .cover-shell > div { overflow: hidden; padding: 3px; }
+.shelf-catalogue-row .cover-shell > div * { font-size: .26rem; }
+.shelf-catalogue-row strong { display: block; font: 600 1rem/1.1 "Cormorant Garamond", Georgia, serif; overflow-wrap: anywhere; }
+.shelf-catalogue-row small { display: block; font-size: .65rem; color: #ddc5a4; }
+.shelf-catalogue-meta { flex-shrink: 0; text-align: right; margin-left: auto; }
+.shelf-preview-edition { display: grid; grid-template-columns: 6.2rem 1fr; align-items: center; gap: 1.1rem; }
+.shelf-preview-facts { display: grid; gap: .4rem; font-size: .76rem; color: var(--muted-foreground); }
+.shelf-preview-facts strong { color: var(--foreground); font-weight: 600; }
+.shelf-preview-actions { display: flex; gap: .65rem; align-items: center; flex-wrap: wrap; }
+.shelf-preview-rating { display: flex; align-items: center; gap: .35rem; }
+.shelf-preview-reorder { border-top: 1px solid var(--border); padding-top: .45rem; }
+@media (max-width: 639px) {
+  .shelf-search { max-width: none; flex-basis: 100%; }
+  .shelf-toolbar-group button, .shelf-toolbar select { min-height: 2.65rem; }
+  .shelf-preview { top: auto; bottom: 0; translate: -50% 0; width: 100%; max-width: 100%; max-height: 83dvh; overflow: auto; border-radius: .75rem .75rem 0 0; padding-bottom: max(1rem, env(safe-area-inset-bottom)); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .shelf-page *, .shelf-preview { transition-duration: 0s !important; animation-duration: 0s !important; }
+  .shelf-toolbar-group button:active { scale: none; }
+}

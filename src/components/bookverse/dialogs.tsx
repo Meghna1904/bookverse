@@ -174,6 +174,7 @@ export function FinishDialog({
     review?: string;
     notes?: string;
     completionDate: number;
+    loggedDay: string;
   }) => Promise<unknown>;
 }) {
   const [rating, setRating] = useState(0);
@@ -203,6 +204,7 @@ export function FinishDialog({
         review: review.trim() || undefined,
         notes: notes.trim() || undefined,
         completionDate: new Date(`${date}T12:00:00`).getTime(),
+        loggedDay: localDayKey(),
       });
       toast.success(`“${title}” is now on Our Shelf.`);
       onOpenChange(false);
@@ -254,7 +256,9 @@ export function FinishDialog({
                 value={date}
                 max={localDayKey()}
                 onChange={(event) => setDate(event.target.value)}
+                aria-describedby="finish-date-hint"
               />
+              <p id="finish-date-hint" className="text-xs text-muted-foreground">Any remaining pages count toward today’s streak.</p>
             </div>
             <div className="space-y-2">
               <Label htmlFor="finish-notes" className="label-caps">
@@ -324,7 +328,7 @@ export function ReviewDialog({
       await saveReview({
         recordId,
         rating: rating || undefined,
-        review: review.trim() || undefined,
+        review: review.trim() || null,
         notes: initialNotes,
       });
       toast.success("Your review is saved.");
@@ -338,15 +342,16 @@ export function ReviewDialog({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="bg-card sm:max-w-md">
+      <DialogContent className="journal-modal journal-review-editor bg-card sm:max-w-md">
         <DialogHeader>
-          <p className="label-caps">Your reading record</p>
+          <p className="label-caps">My review</p>
           <DialogTitle className="font-display text-2xl">{title}</DialogTitle>
-          <DialogDescription>Only your own rating and review change here.</DialogDescription>
+          <DialogDescription>Keep a note on what stayed with you.</DialogDescription>
         </DialogHeader>
         <div className="space-y-4 py-1">
           <Stars value={rating} onChange={setRating} size={24} />
           <Textarea
+            aria-label="My review"
             value={review}
             onChange={(event) => setReview(event.target.value)}
             rows={4}

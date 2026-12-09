@@ -32,6 +32,8 @@ import {
 import { errorMessage, timeAgo } from "@/lib/bookverse";
 import { cn } from "@/lib/utils";
 import { useMutation, useQuery } from "@/lib/data-hooks";
+import { finishReadingArrival, pendingReadingArrivals, readingArrivalEvent } from "@/lib/reading-arrival";
+import { bookSpring, easeOut } from "@/lib/motion";
 import {
   ArrowRight,
   BookMarked,
@@ -47,7 +49,8 @@ import {
   Trash2,
   Trophy,
 } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { motion, useReducedMotion } from "framer-motion";
 import { Link } from "react-router";
 import { toast } from "sonner";
 
@@ -81,16 +84,36 @@ type ReadingCardModel = {
   onEdit?: () => void;
 };
 
-function ReadingCard({ card }: { card: ReadingCardModel }) {
+function ReadingCard({ card, pendingArrival = false }: { card: ReadingCardModel; pendingArrival?: boolean }) {
+  const reduced = useReducedMotion();
+  const article = useRef<HTMLElement>(null);
+  const arrived = useRef(false);
+  const [settling, setSettling] = useState(false);
+
+  useEffect(() => {
+    if (!pendingArrival || arrived.current || !article.current) return;
+    const observer = new IntersectionObserver(([entry]) => {
+      if (entry.intersectionRatio < 0.32) return;
+      observer.disconnect();
+      arrived.current = true;
+      finishReadingArrival(card.key);
+      if (!reduced) setSettling(true);
+    }, { threshold: 0.32 });
+    observer.observe(article.current);
+    return () => observer.disconnect();
+  }, [card.key, pendingArrival, reduced]);
+
   return (
-    <article className="reading-card paper-card group relative grid min-h-[9.4rem] grid-cols-[5.2rem_1fr] gap-3.5 overflow-hidden rounded-lg p-3.5 transition hover:border-olive/45 sm:grid-cols-[6.1rem_1fr] sm:gap-4 sm:p-4">
+    <article ref={article} data-transition-book className="reading-card paper-card group relative grid min-h-[9.4rem] grid-cols-[5.2rem_1fr] gap-3.5 overflow-hidden rounded-lg p-3.5 transition hover:border-olive/45 sm:grid-cols-[6.1rem_1fr] sm:gap-4 sm:p-4">
+      {settling && <motion.span aria-hidden className="pointer-events-none absolute inset-0 rounded-lg border border-gold/70"
+        initial={{ opacity: 0.8 }} animate={{ opacity: 0 }} transition={{ duration: 0.82, ease: easeOut }} />}
       <Link to={card.href} className="self-center">
-        <BookCover
-          title={card.title}
-          author={card.author}
-          coverUrl={card.coverUrl}
-          className="w-full transition-transform duration-500 group-hover:-translate-y-0.5"
-        />
+        <motion.div initial={false}
+          animate={pendingArrival && !settling && !reduced ? { x: -13, y: -7, rotate: -6, scale: 0.96 } : { x: 0, y: 0, rotate: 0, scale: 1 }}
+          transition={bookSpring}>
+          <BookCover title={card.title} author={card.author} coverUrl={card.coverUrl}
+            className="w-full transition-transform duration-500 group-hover:-translate-y-0.5" />
+        </motion.div>
       </Link>
       <div className="flex min-w-0 flex-col">
         <div className="flex items-start justify-between gap-1">
@@ -209,6 +232,12 @@ function ReadingCard({ card }: { card: ReadingCardModel }) {
 
 export default function Home() {
   const data = useQuery(api.stats.home);
+  const [readingArrivals, setReadingArrivals] = useState(pendingReadingArrivals);
+  useEffect(() => {
+    const updateArrivals = () => setReadingArrivals(pendingReadingArrivals());
+    window.addEventListener(readingArrivalEvent, updateArrivals);
+    return () => window.removeEventListener(readingArrivalEvent, updateArrivals);
+  }, []);
   const completeRecord = useMutation(api.books.completeRecord);
   const removeReading = useMutation(api.books.removeReading);
   const [bookToEdit, setBookToEdit] = useState<DbRow | null>(null);
@@ -329,7 +358,15 @@ export default function Home() {
       href: `/read/${entry.document._id}`,
     })),
   ];
-  const visibleCards = showAllReading ? cards : cards.slice(0, 3);
+  const arrivalOrder = new Map(readingArrivals.flatMap(({ bookId, readerIds }, rank) => {
+    const match = data.currentlyReading.find((entry) => entry.book._id === bookId
+      && entry.records.some(({ record }) => readerIds.includes(record.readerId)));
+    return match ? [[bookId, rank] as const] : [];
+  }));
+  const orderedCards = arrivalOrder.size
+    ? [...cards].sort((a, b) => (arrivalOrder.get(a.key) ?? readingArrivals.length) - (arrivalOrder.get(b.key) ?? readingArrivals.length))
+    : cards;
+  const visibleCards = showAllReading ? orderedCards : orderedCards.slice(0, 3);
   const totalBooks = data.shared.booksCompleted;
   const journeyStats = [
     {
@@ -478,7 +515,7 @@ export default function Home() {
         {anyReading ? (
           <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
             {visibleCards.map((card) => (
-              <ReadingCard key={card.key} card={card} />
+              <ReadingCard key={card.key} card={card} pendingArrival={arrivalOrder.has(card.key)} />
             ))}
           </div>
         ) : (

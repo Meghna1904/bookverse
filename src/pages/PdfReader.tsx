@@ -21,12 +21,13 @@ import {
   ZoomOut,
 } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Link, useNavigate, useParams } from "react-router";
+import { Link, useParams } from "react-router";
+import { useBookTransition } from "@/components/bookverse/BookTransitionProvider";
 import { toast } from "sonner";
 
 export default function PdfReader() {
   const { documentId } = useParams<{ documentId: string }>();
-  const navigate = useNavigate();
+  const { openBook } = useBookTransition();
   const meta = useQuery(
     api.library.get,
     documentId ? { documentId: documentId as Id<"libraryDocuments"> } : "skip",
@@ -620,7 +621,11 @@ export default function PdfReader() {
             ...input,
           });
           await flushActivity(true);
-          navigate(`/book/${bookId}`);
+          setFinishOpen(false);
+          openBook(bookId, {
+            book: { title: documentTitle, author: meta?.document.author, coverUrl: meta?.coverUrl, pageCount: totalPages },
+            source: canvasRef.current,
+          });
         }}
       />
     </div>

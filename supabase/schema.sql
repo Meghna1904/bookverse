@@ -140,6 +140,15 @@ create table if not exists public.activity (
   "createdAt" bigint not null default (extract(epoch from now()) * 1000)::bigint
 );
 
+-- The miniature shelf arrangement lives with the household settings.
+alter table public.households
+  add column if not exists "shelfDecor" jsonb;
+
+-- Both fields track subsets of the existing session total without backfilling old records.
+alter table public."readingSessions"
+  add column if not exists "dailyPages" integer,
+  add column if not exists "completionPages" integer;
+
 create index if not exists books_household_idx on public.books("householdId");
 create index if not exists records_household_idx on public."readingRecords"("householdId");
 create index if not exists records_reader_idx on public."readingRecords"("readerId");

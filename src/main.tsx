@@ -4,15 +4,19 @@ import { createRoot } from "react-dom/client";
 import { BrowserRouter, Navigate, Outlet, Route, Routes, useLocation } from "react-router";
 import { AppShell } from "./components/bookverse/AppShell";
 import { SiteDoodles } from "./components/bookverse/DoodleBackdrop";
+import { BookRoutes } from "./components/bookverse/BookRoutes";
+import { BookTransitionProvider, bookIdFromPath, useBookTransition } from "./components/bookverse/BookTransitionProvider";
+import { MotionConfig } from "framer-motion";
 import Login from "./pages/Login";
 import { useRoomUnlocked } from "./lib/room-access";
 import "./index.css";
+import "./book-journal.css";
 
 // Lazy load route components for better code splitting
 const Home = lazy(() => import("./pages/Home.tsx"));
 const Shelf = lazy(() => import("./pages/Shelf.tsx"));
-const BookDetail = lazy(() => import("./pages/BookDetail.tsx"));
 const Discover = lazy(() => import("./pages/Discover.tsx"));
+const BookMap = lazy(() => import("./pages/BookMap.tsx"));
 const Library = lazy(() => import("./pages/Library.tsx"));
 const PdfReader = lazy(() => import("./pages/PdfReader.tsx"));
 const Wishlist = lazy(() => import("./pages/Wishlist.tsx"));
@@ -100,11 +104,48 @@ function RoomPinGuard() {
   return <Outlet />;
 }
 
+function LibraryPages() {
+  const location = useLocation();
+  const { background } = useBookTransition();
+  const bookId = bookIdFromPath(location.pathname);
+  const showingReader = location.pathname.startsWith("/read/");
+  const reader = showingReader ? location : background?.pathname.startsWith("/read/") ? background : undefined;
+  const browse = reader ? undefined : background;
+  return <>
+    {reader && <div key="reader" hidden={!showingReader} inert={!showingReader || undefined}>
+      <Suspense fallback={showingReader ? <RouteLoading /> : null}>
+        <Routes location={reader}><Route path="/read/:documentId" element={<PdfReader />} /></Routes>
+      </Suspense>
+    </div>}
+    {!showingReader && <AppShell>
+    {(!bookId || browse) && <div key="browse" hidden={Boolean(bookId)} inert={Boolean(bookId) || undefined}>
+      <Suspense fallback={bookId ? null : <RouteLoading />}>
+        <Routes location={browse ?? location}>
+          <Route path="/home" element={<Home />} />
+          <Route path="/shelf" element={<Shelf />} />
+          <Route path="/discover" element={<Discover />} />
+          <Route path="/book-map" element={<BookMap />} />
+          <Route path="/library" element={<Library />} />
+          <Route path="/wishlist" element={<Wishlist />} />
+          <Route path="/memories" element={<Memories />} />
+          <Route path="/stats" element={<Stats />} />
+          <Route path="/profiles" element={<Profiles />} />
+          <Route path="/dashboard" element={<Navigate to="/home" replace />} />
+          <Route path="*" element={<NotFound />} />
+        </Routes>
+      </Suspense>
+    </div>}
+    {bookId && <BookRoutes key={bookId} bookId={bookId} />}
+    </AppShell>}
+  </>;
+}
 
 createRoot(document.getElementById("root")!).render(
   <StrictMode>
     <RootErrorBoundary>
+      <MotionConfig reducedMotion="user">
       <BrowserRouter>
+        <BookTransitionProvider>
           <RouteSyncer />
           <SiteDoodles />
           <Suspense fallback={<RouteLoading />}>
@@ -114,24 +155,13 @@ createRoot(document.getElementById("root")!).render(
                 <Route path="/" element={<Navigate to="/home" replace />} />
                 <Route path="/auth" element={<Navigate to="/home" replace />} />
                 <Route path="/welcome" element={<Navigate to="/home" replace />} />
-                <Route path="/read/:documentId" element={<PdfReader />} />
-                <Route element={<AppShell />}>
-                  <Route path="/home" element={<Home />} />
-                  <Route path="/shelf" element={<Shelf />} />
-                  <Route path="/book/:bookId" element={<BookDetail />} />
-                  <Route path="/discover" element={<Discover />} />
-                  <Route path="/library" element={<Library />} />
-                  <Route path="/wishlist" element={<Wishlist />} />
-                  <Route path="/memories" element={<Memories />} />
-                  <Route path="/stats" element={<Stats />} />
-                  <Route path="/profiles" element={<Profiles />} />
-                  <Route path="/dashboard" element={<Navigate to="/home" replace />} />
-                </Route>
-                <Route path="*" element={<NotFound />} />
+                <Route path="*" element={<LibraryPages />} />
               </Route>
             </Routes>
           </Suspense>
+        </BookTransitionProvider>
       </BrowserRouter>
+      </MotionConfig>
         <ThemedToaster />
     </RootErrorBoundary>
   </StrictMode>,

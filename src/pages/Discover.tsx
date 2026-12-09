@@ -49,25 +49,21 @@ import {
   Users,
 } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
-import { Link } from "react-router";
+import { Link, useLocation } from "react-router";
+import { BookMapLink } from "@/components/bookverse/BookMapLink";
+import { CataloguePreview } from "@/components/bookverse/CataloguePreview";
+import { toMapBook } from "@/lib/book-map";
 import { toast } from "sonner";
 
 type DiscoverBook = CatalogueBook & { rating?: number };
 
 function CoverUrlPreview({ url, title }: { url?: string | null; title: string }) {
   const [failed, setFailed] = useState(!url);
-
   useEffect(() => setFailed(!url), [url]);
-
   return (
     <div className="flex aspect-[2/3] w-full max-w-28 items-center justify-center overflow-hidden rounded-md border border-border/70 bg-secondary/50 p-2 text-center text-[0.65rem] text-muted-foreground">
       {url && !failed ? (
-        <img
-          src={url}
-          alt={`Cover preview for ${title || "book"}`}
-          className="h-full w-full object-cover"
-          onError={() => setFailed(true)}
-        />
+        <img src={url} alt={`Cover preview for ${title || "book"}`} className="h-full w-full object-cover" onError={() => setFailed(true)} />
       ) : (
         <span>Cover preview appears here</span>
       )}
@@ -118,9 +114,12 @@ function matches(book: DiscoverBook, filters: Filters) {
   return true;
 }
 
-function CatalogueCard({ book, onOpen }: { book: DiscoverBook; onOpen: () => void }) {
+function CatalogueCard({ book, onOpen }: { book: DiscoverBook; onOpen: (rect?: DOMRect) => void }) {
   return (
-    <article className="group cursor-pointer" onClick={onOpen}>
+    <article
+      className="group cursor-pointer"
+      onClick={(event) => onOpen(event.currentTarget.querySelector(".cover-shell")?.getBoundingClientRect())}
+    >
       <div className="relative">
         <BookCover
           title={book.title}
@@ -129,6 +128,7 @@ function CatalogueCard({ book, onOpen }: { book: DiscoverBook; onOpen: () => voi
           className="w-full transition-transform duration-500 group-hover:-translate-y-1.5"
         />
         <div className="absolute inset-0 rounded-[3px] ring-1 ring-black/5 ring-inset" />
+        <BookMapLink book={toMapBook(book)} compact className="absolute top-1 right-1 z-10 rounded-full bg-card/90 shadow-sm" />
       </div>
       <div className="mt-3">
         <div className="flex items-start justify-between gap-2">
@@ -157,12 +157,9 @@ function CatalogueCard({ book, onOpen }: { book: DiscoverBook; onOpen: () => voi
 }
 
 export default function Discover() {
+  const location = useLocation();
   const bootstrap = useQuery(api.households.bootstrap);
   const recent = useQuery(api.books.recentDiscoveries);
-  const startReading = useMutation(api.books.startReading);
-  const markAsRead = useMutation(api.books.markAsRead);
-  const addWish = useMutation(api.wishlist.add);
-
   const household =
     bootstrap && "hasHousehold" in bootstrap && bootstrap.hasHousehold ? bootstrap : null;
   const readers = (household?.members ?? []).map((member) => ({
@@ -176,28 +173,15 @@ export default function Discover() {
   const [remote, setRemote] = useState<DiscoverBook[]>([]);
   const [searching, setSearching] = useState(false);
   const [searchError, setSearchError] = useState<string | null>(null);
-  const [active, setActive] = useState<DiscoverBook | null>(null);
-  const [draft, setDraft] = useState<DiscoverBook | null>(null);
-  const [editingDetails, setEditingDetails] = useState(false);
-  const [priority, setPriority] = useState<"someday" | "soon" | "next">("soon");
-  const [busy, setBusy] = useState(false);
+  const [active, setActive] = useState<DiscoverBook | null>(() => (location.state as { catalogueBook?: DiscoverBook } | null)?.catalogueBook ?? null);
+  const [origin, setOrigin] = useState<DOMRect>();
   const [manualOpen, setManualOpen] = useState(false);
   const [filters, setFilters] = useState<Filters>(DEFAULT_FILTERS);
 
-  useEffect(() => {
-    if (active) {
-      setPriority("soon");
-    }
-    setDraft(active ? { ...active } : null);
-    setEditingDetails(false);
-  }, [active]);
-
-  const updateDraftText = (
-    field: Exclude<keyof CatalogueBook, "pageCount" | "publishedYear">,
-    value: string,
-  ) => setDraft((current) => current ? { ...current, [field]: value } : current);
-  const updateDraftNumber = (field: "pageCount" | "publishedYear", value: string) =>
-    setDraft((current) => current ? { ...current, [field]: value ? Number(value) : undefined } : current);
+  const openPreview = (book: DiscoverBook, rect?: DOMRect) => {
+    setOrigin(rect);
+    setActive(book);
+  };
 
   useEffect(() => {
     const term = query.trim();
@@ -254,6 +238,7 @@ export default function Discover() {
               pageCount: doc.number_of_pages_median,
               publishedYear: doc.first_publish_year,
               publisher: doc.publisher?.[0],
+              ratingSource: undefined,
               externalRef: `openlibrary:${doc.key}`,
             })),
           );
@@ -296,8 +281,6 @@ export default function Discover() {
     return merged;
   }, [localResults, remote, filters]);
 
-  const bookInDialog = draft ?? active;
-
   const sections = useMemo(() => {
     const curated = CURATED_BOOKS.filter((book) => matches(book, filters));
     const byIsbn = (isbn: string) => curated.find((book) => book.isbn === isbn);
@@ -322,58 +305,6 @@ export default function Discover() {
       shared: curated.filter((book) => (book.pageCount ?? 999) <= 340).slice(0, 4),
     };
   }, [filters]);
-
-  const runAction = async (action: "start" | "wishlist" | "together" | "read") => {
-    if (!active) return;
-    if (action === "together" && readers.length < 2) {
-      toast.error("This household has one reader so far. Invite your partner first.");
-      return;
-    }
-    const readerIds = action === "together"
-      ? readers.map((reader) => reader.userId)
-      : myUserId ? [myUserId] : [];
-    if (!readerIds.length) {
-      toast.error("Choose your reader on the PIN login screen first.");
-      return;
-    }
-    const bookDetails = draft ?? active;
-    if (!bookDetails.title.trim()) {
-      toast.error("Add a title before saving this book.");
-      return;
-    }
-    const payload = bookPayload({
-      ...bookDetails,
-      title: bookDetails.title.trim(),
-      author: bookDetails.author.trim() || "Unknown author",
-    });
-    setBusy(true);
-    try {
-      if (action === "wishlist") {
-        await addWish({ book: payload, readerIds, priority, updateBookDetails: true });
-        toast.success("Saved to the wishlist.");
-      } else if (action === "read") {
-        await markAsRead({ book: payload, readerIds, updateBookDetails: true });
-        toast.success("Marked as read and added to your shelf.");
-      } else {
-        await startReading({
-          book: payload,
-          readerIds,
-          mode: readerIds.length > 1 ? "together" : "individual",
-          updateBookDetails: true,
-        });
-        toast.success(
-          readerIds.length > 1
-            ? "Added to Currently Reading — reading together."
-            : "Added to Currently Reading.",
-        );
-      }
-      setActive(null);
-    } catch (error) {
-      toast.error(errorMessage(error));
-    } finally {
-      setBusy(false);
-    }
-  };
 
   return (
     <div className="pb-6">
@@ -552,7 +483,7 @@ export default function Discover() {
                 <CatalogueCard
                   key={`${book.title}-${book.author}-${book.isbn ?? book.externalRef ?? ""}`}
                   book={book}
-                  onOpen={() => setActive(book)}
+                  onOpen={(rect) => openPreview(book, rect)}
                 />
               ))}
             </div>
@@ -583,7 +514,7 @@ export default function Discover() {
             />
             <div className="mt-5 grid grid-cols-2 gap-x-5 gap-y-9 sm:grid-cols-3 lg:grid-cols-6">
               {sections.popular.map((book) => (
-                <CatalogueCard key={book.title} book={book} onOpen={() => setActive(book)} />
+                <CatalogueCard key={book.title} book={book} onOpen={(rect) => openPreview(book, rect)} />
               ))}
             </div>
           </section>
@@ -592,7 +523,7 @@ export default function Discover() {
             <SectionHeading eyebrow="Timeless classics" title="Books that outlast their century" />
             <div className="mt-5 grid grid-cols-2 gap-x-5 gap-y-9 sm:grid-cols-3 lg:grid-cols-6">
               {sections.classics.map((book) => (
-                <CatalogueCard key={book.title} book={book} onOpen={() => setActive(book)} />
+                <CatalogueCard key={book.title} book={book} onOpen={(rect) => openPreview(book, rect)} />
               ))}
             </div>
           </section>
@@ -601,7 +532,7 @@ export default function Discover() {
             <SectionHeading eyebrow="New & noteworthy" title="Recently published, worth a shelf" />
             <div className="mt-5 grid grid-cols-2 gap-x-5 gap-y-9 sm:grid-cols-3 lg:grid-cols-6">
               {sections.fresh.map((book) => (
-                <CatalogueCard key={book.title} book={book} onOpen={() => setActive(book)} />
+                <CatalogueCard key={book.title} book={book} onOpen={(rect) => openPreview(book, rect)} />
               ))}
             </div>
           </section>
@@ -656,7 +587,7 @@ export default function Discover() {
                   <button
                     key={book.title}
                     type="button"
-                    onClick={() => setActive(book)}
+                    onClick={(event) => openPreview(book, event.currentTarget.querySelector(".cover-shell")?.getBoundingClientRect())}
                     className="paper-card flex w-full items-center gap-3 rounded-md p-2.5 text-left transition hover:border-olive/40"
                   >
                     <BookCover
@@ -722,199 +653,16 @@ export default function Discover() {
         </Button>
       </div>
 
-      <Dialog open={Boolean(active)} onOpenChange={(open) => !open && setActive(null)}>
-        <DialogContent className="max-h-[92vh] overflow-y-auto bg-card sm:max-w-2xl">
-          {active ? (
-            <>
-              <DialogHeader>
-                <p className="label-caps">{bookInDialog?.genre ?? "Catalogue edition"}</p>
-                <DialogTitle className="font-display text-2xl leading-tight">
-                  {bookInDialog?.title ?? active.title}
-                </DialogTitle>
-                <DialogDescription>{bookInDialog?.author ?? active.author}</DialogDescription>
-              </DialogHeader>
-              <div className="grid gap-5 py-2 sm:grid-cols-[150px_1fr]">
-                <div>
-                  <BookCover
-                    title={bookInDialog?.title ?? active.title}
-                    author={bookInDialog?.author ?? active.author}
-                    coverUrl={bookInDialog?.coverUrl}
-                  />
-                  <div className="mt-3 space-y-1 text-[0.7rem] text-muted-foreground">
-                    {bookInDialog?.pageCount ? <p>{bookInDialog.pageCount} pages</p> : null}
-                    {bookInDialog?.language ? <p>{bookInDialog.language}</p> : null}
-                    {bookInDialog?.publishedYear ? (
-                      <p>
-                        {bookInDialog.publishedYear}
-                        {bookInDialog.publisher ? ` · ${bookInDialog.publisher}` : ""}
-                      </p>
-                    ) : null}
-                    {bookInDialog?.isbn ? <p className="font-mono">ISBN {bookInDialog.isbn}</p> : null}
-                    {bookInDialog?.series ? <p>{bookInDialog.series}</p> : null}
-                    {active.rating ? (
-                      <span className="inline-flex items-center gap-1">
-                        <Stars value={active.rating} size={11} />
-                        {active.rating.toFixed(1)} catalogue rating
-                      </span>
-                    ) : null}
-                  </div>
-                </div>
-                <div>
-                  <div className="flex items-start justify-between gap-2">
-                    <p className="max-h-32 flex-1 overflow-y-auto text-[0.8rem] leading-relaxed text-muted-foreground">
-                      {bookInDialog?.description ??
-                        "No description is available for this edition. You can add your own notes after saving it."}
-                    </p>
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      size="sm"
-                      className="shrink-0 rounded-full text-[0.7rem]"
-                      onClick={() => setEditingDetails((current) => !current)}
-                    >
-                      {editingDetails ? "Done editing" : "Edit details"}
-                    </Button>
-                  </div>
-                  {editingDetails && draft ? (
-                    <div className="mt-3 grid gap-3 rounded-lg border border-border/70 bg-secondary/35 p-3 sm:grid-cols-2">
-                      <div className="space-y-1.5">
-                        <Label htmlFor="discover-title" className="label-caps">Title</Label>
-                        <Input id="discover-title" value={draft.title} onChange={(event) => updateDraftText("title", event.target.value)} />
-                      </div>
-                      <div className="space-y-1.5">
-                        <Label htmlFor="discover-author" className="label-caps">Author</Label>
-                        <Input id="discover-author" value={draft.author} onChange={(event) => updateDraftText("author", event.target.value)} />
-                      </div>
-                      <div className="grid grid-cols-[5rem_minmax(0,1fr)] items-start gap-3 sm:col-span-2 sm:grid-cols-[7rem_minmax(0,1fr)]">
-                        <CoverUrlPreview url={draft.coverUrl} title={draft.title} />
-                        <div className="space-y-1.5">
-                          <Label htmlFor="discover-cover" className="label-caps">Cover image URL</Label>
-                          <Input
-                            id="discover-cover"
-                            type="url"
-                            value={draft.coverUrl ?? ""}
-                            onChange={(event) => updateDraftText("coverUrl", event.target.value)}
-                            placeholder="Paste a Google Books image URL"
-                          />
-                          {active.coverUrl ? (
-                            <Button
-                              type="button"
-                              variant="link"
-                              size="sm"
-                              className="h-auto p-0 text-xs"
-                              onClick={() => updateDraftText("coverUrl", active.coverUrl ?? "")}
-                            >
-                              Use catalogue cover
-                            </Button>
-                          ) : null}
-                          <p className="text-[0.65rem] text-muted-foreground">Leave the original link as-is, or paste a direct image URL to use another cover.</p>
-                        </div>
-                      </div>
-                      <div className="space-y-1.5">
-                        <Label htmlFor="discover-isbn" className="label-caps">ISBN</Label>
-                        <Input id="discover-isbn" value={draft.isbn ?? ""} onChange={(event) => updateDraftText("isbn", event.target.value)} />
-                      </div>
-                      <div className="space-y-1.5">
-                        <Label htmlFor="discover-genre" className="label-caps">Genre</Label>
-                        <Input id="discover-genre" value={draft.genre ?? ""} onChange={(event) => updateDraftText("genre", event.target.value)} />
-                      </div>
-                      <div className="space-y-1.5">
-                        <Label htmlFor="discover-language" className="label-caps">Language</Label>
-                        <Input id="discover-language" value={draft.language ?? ""} onChange={(event) => updateDraftText("language", event.target.value)} />
-                      </div>
-                      <div className="grid grid-cols-2 gap-2">
-                        <div className="space-y-1.5">
-                          <Label htmlFor="discover-pages" className="label-caps">Pages</Label>
-                          <Input id="discover-pages" type="number" min={1} value={draft.pageCount ?? ""} onChange={(event) => updateDraftNumber("pageCount", event.target.value)} />
-                        </div>
-                        <div className="space-y-1.5">
-                          <Label htmlFor="discover-year" className="label-caps">Year</Label>
-                          <Input id="discover-year" type="number" value={draft.publishedYear ?? ""} onChange={(event) => updateDraftNumber("publishedYear", event.target.value)} />
-                        </div>
-                      </div>
-                      <div className="space-y-1.5">
-                        <Label htmlFor="discover-publisher" className="label-caps">Publisher</Label>
-                        <Input id="discover-publisher" value={draft.publisher ?? ""} onChange={(event) => updateDraftText("publisher", event.target.value)} />
-                      </div>
-                      <div className="space-y-1.5">
-                        <Label htmlFor="discover-series" className="label-caps">Series</Label>
-                        <Input id="discover-series" value={draft.series ?? ""} onChange={(event) => updateDraftText("series", event.target.value)} />
-                      </div>
-                      <div className="space-y-1.5 sm:col-span-2">
-                        <Label htmlFor="discover-format" className="label-caps">Format</Label>
-                        <Input id="discover-format" value={draft.format ?? ""} onChange={(event) => updateDraftText("format", event.target.value)} placeholder="Paperback, ebook, audiobook…" />
-                      </div>
-                      <div className="space-y-1.5 sm:col-span-2">
-                        <Label htmlFor="discover-description" className="label-caps">Description</Label>
-                        <Textarea id="discover-description" rows={3} value={draft.description ?? ""} onChange={(event) => updateDraftText("description", event.target.value)} />
-                      </div>
-                    </div>
-                  ) : null}
-                  <div className="mt-5 space-y-3">
-                    <div className="flex flex-wrap items-center gap-2 pt-1">
-                      <Select
-                        value={priority}
-                        onValueChange={(value) =>
-                          setPriority(value as "someday" | "soon" | "next")
-                        }
-                      >
-                        <SelectTrigger className="h-8 w-[130px] text-[0.72rem]">
-                          <SelectValue />
-                        </SelectTrigger>
-                        <SelectContent>
-                          <SelectItem value="someday">Someday</SelectItem>
-                          <SelectItem value="soon">Soon</SelectItem>
-                          <SelectItem value="next">Next</SelectItem>
-                        </SelectContent>
-                      </Select>
-                      <span className="text-[0.68rem] text-muted-foreground">
-                        wishlist priority
-                      </span>
-                    </div>
-                  </div>
-                  <div className="mt-5 grid gap-2 sm:grid-cols-2">
-                    <Button
-                      className="rounded-full bg-forest text-primary-foreground hover:bg-forest/90"
-                      disabled={busy}
-                      onClick={() => runAction("start")}
-                    >
-                      <BookOpen className="mr-2 size-4" /> Add to Currently Reading
-                    </Button>
-                    <Button
-                      variant="outline"
-                      className="rounded-full"
-                      disabled={busy}
-                      onClick={() => runAction("wishlist")}
-                    >
-                      <Bookmark className="mr-2 size-4" /> Add to Wishlist
-                    </Button>
-                    <Button
-                      variant="outline"
-                      className="rounded-full"
-                      disabled={busy}
-                      onClick={() => runAction("read")}
-                    >
-                      <CheckCheck className="mr-2 size-4" /> Mark as Read
-                    </Button>
-                    <Button
-                      variant="outline"
-                      className="rounded-full sm:col-span-2"
-                      disabled={busy}
-                      onClick={() => runAction("together")}
-                    >
-                      <Users className="mr-2 size-4" /> Read Together
-                    </Button>
-                  </div>
-                  <p className="mt-3 text-[0.66rem] leading-relaxed text-muted-foreground">
-                    Saving an existing book adds a reading record to the same central volume
-                    instead of creating a duplicate spine.
-                  </p>
-                </div>
-              </div>
-            </>
-          ) : null}
-        </DialogContent>
-      </Dialog>
+      {active ? (
+        <CataloguePreview
+          key={`${active.title}-${active.author}-${active.isbn ?? ""}`}
+          book={active}
+          origin={origin}
+          readers={readers}
+          myUserId={myUserId}
+          onClose={() => { setActive(null); setOrigin(undefined); }}
+        />
+      ) : null}
 
       <ManualAddDialog
         open={manualOpen}

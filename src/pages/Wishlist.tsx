@@ -2,6 +2,7 @@ import { api } from "@/lib/data-api";
 import type { DbRow } from "@/lib/data-api";
 import type { Id } from "@/lib/db-types";
 import { BookEditDialog, EditBookButton } from "@/components/bookverse/BookEditDialog";
+import { ReadingRoulette, type RouletteBook } from "@/components/bookverse/ReadingRoulette";
 import {
   BookCover,
   EmptyState,
@@ -30,6 +31,11 @@ import {
 import { Textarea } from "@/components/ui/textarea";
 import { errorMessage, formatDate } from "@/lib/bookverse";
 import { cn } from "@/lib/utils";
+import { editionCoverUrl } from "@/lib/cover-palette";
+import { useReaderId } from "@/lib/reader-store";
+import { queueReadingArrival } from "@/lib/reading-arrival";
+import { bookBounds, type BookBounds } from "@/lib/shelf-motion";
+import { easeOut } from "@/lib/motion";
 import { useMutation, useQuery } from "@/lib/data-hooks";
 import {
   Bookmark,
@@ -42,8 +48,13 @@ import {
   Trash2,
   Users,
 } from "lucide-react";
-import { useState } from "react";
+import { useRef, useState } from "react";
+import { createPortal } from "react-dom";
+import { motion, useReducedMotion } from "framer-motion";
 import { Link } from "react-router";
+import { BookMapLink } from "@/components/bookverse/BookMapLink";
+import { useBookTransition } from "@/components/bookverse/BookTransitionProvider";
+import { toMapBook } from "@/lib/book-map";
 import { toast } from "sonner";
 
 const PRIORITY_ORDER: Record<string, number> = { next: 0, soon: 1, someday: 2 };
@@ -87,6 +98,15 @@ export default function Wishlist() {
   const [sort, setSort] = useState("recent");
   const [active, setActive] = useState<WishlistEntry | null>(null);
   const [bookToEdit, setBookToEdit] = useState<DbRow | null>(null);
+  const [rouletteLocked, setRouletteLocked] = useState(false);
+  const [departing, setDeparting] = useState<{ book: WishlistEntry["book"]; bounds: BookBounds }>();
+  const activeReader = useReaderId();
+  const reduced = useReducedMotion();
+
+  const startFromWishlist = async (bookId: string, readerIds: string[], wishlistOnly = false) => {
+    await start({ bookId, readerIds, mode: readerIds.length > 1 ? "together" : "individual", wishlistOnly });
+    queueReadingArrival(bookId, readerIds);
+  };
 
   const items = (data?.items ?? []) as WishlistEntry[];
   const readers = data?.readers ?? [];
@@ -147,6 +167,13 @@ export default function Wishlist() {
   const languages = [
     ...new Set(items.map((entry) => entry.book.language).filter(Boolean)),
   ].sort();
+  const wheelBooks: RouletteBook[] = [...books]
+    .sort((a, b) => Math.max(...b.entries.map(({ item }) => item.addedAt)) - Math.max(...a.entries.map(({ item }) => item.addedAt)) || a.bookId.localeCompare(b.bookId))
+    .map(({ bookId, book, entries }) => ({
+      id: bookId,
+      book: { ...book, coverUrl: editionCoverUrl(book.coverUrl, book.isbn) },
+      wishes: entries.map(({ item }) => ({ readerId: item.readerId, priority: item.priority, addedAt: item.addedAt })),
+    }));
 
   return (
     <div className="pb-6">
@@ -163,7 +190,8 @@ export default function Wishlist() {
         }
       />
 
-      <div className="paper-card rounded-lg px-4 py-3.5">
+      <fieldset className="paper-card min-w-0 rounded-lg px-4 py-3.5" disabled={rouletteLocked}>
+        <legend className="sr-only">Wishlist filters</legend>
         <div className="flex flex-wrap items-center gap-2">
           {[
             { value: "all", label: "All books" },
@@ -244,7 +272,12 @@ export default function Wishlist() {
             </SelectContent>
           </Select>
         </div>
-      </div>
+      </fieldset>
+
+      {data !== undefined && <ReadingRoulette books={wheelBooks} readers={readers} readerId={activeReader} priority={priorityFilter}
+        onLock={setRouletteLocked}
+        onPreview={(id) => setActive(grouped.get(id)?.[0] ?? null)}
+        onStart={(bookId, readerIds) => startFromWishlist(bookId, readerIds, true)} />}
 
       {data === undefined ? (
         <div className="mt-6 grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
@@ -269,7 +302,7 @@ export default function Wishlist() {
           }
         />
       ) : (
-        <div className="mt-6 grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+        <div className="mt-6 grid gap-4 sm:grid-cols-2 lg:grid-cols-3" inert={rouletteLocked || undefined}>
           {books.map((group) => {
             const primary = group.entries[0];
             const notes = group.entries
@@ -278,6 +311,8 @@ export default function Wishlist() {
             return (
               <article
                 key={group.bookId}
+                id={`wishlist-book-${group.bookId}`}
+                tabIndex={-1}
                 className="paper-card paper-card flex cursor-pointer gap-4 rounded-lg p-4 transition hover:border-olive/40"
                 onClick={() => setActive(primary)}
               >
@@ -330,7 +365,8 @@ export default function Wishlist() {
                       “{notes[0]}”
                     </p>
                   ) : null}
-                  <div className="mt-2 flex gap-1.5">
+                  <div className="mt-2 flex flex-wrap items-center gap-1.5">
+                    <BookMapLink book={toMapBook(group.book)} compact />
                     <Button
                       size="sm"
                       className="h-6 rounded-full bg-forest px-2.5 text-[0.63rem] text-primary-foreground hover:bg-forest/90"
@@ -376,13 +412,8 @@ export default function Wishlist() {
           nameFor={nameFor}
           open={Boolean(active)}
           onOpenChange={(open) => !open && setActive(null)}
-          onStart={async (bookId, readerIds) => {
-            await start({
-              bookId,
-              readerIds,
-              mode: readerIds.length > 1 ? "together" : "individual",
-            });
-          }}
+          onStart={startFromWishlist}
+          onDepart={(book, bounds) => { if (!reduced) setDeparting({ book, bounds }); }}
         />
       ) : null}
 
@@ -391,7 +422,27 @@ export default function Wishlist() {
         open={Boolean(bookToEdit)}
         onOpenChange={(open) => !open && setBookToEdit(null)}
       />
+      {departing && !reduced && <WishlistDeparture key={departing.book._id} {...departing}
+        onComplete={() => setDeparting((current) => current === departing ? undefined : current)} />}
     </div>
+  );
+}
+
+function WishlistDeparture({ book, bounds, onComplete }: {
+  book: WishlistEntry["book"];
+  bounds: BookBounds;
+  onComplete: () => void;
+}) {
+  return createPortal(
+    <motion.div aria-hidden="true" className="pointer-events-none fixed z-[60] origin-center"
+      style={{ left: bounds.left, top: bounds.top, width: bounds.width, height: bounds.height }}
+      initial={{ opacity: 1, x: 0, y: 0, scale: 1 }}
+      animate={{ opacity: [1, 1, 0], x: 20, y: -26, scale: 0.86, rotate: -3 }}
+      transition={{ duration: 0.36, ease: easeOut }}
+      onAnimationComplete={onComplete}>
+      <BookCover title={book.title} author={book.author} coverUrl={book.coverUrl} className="h-full shadow-xl" eager />
+    </motion.div>,
+    document.body,
   );
 }
 
@@ -404,6 +455,7 @@ function WishDetail({
   open,
   onOpenChange,
   onStart,
+  onDepart,
 }: {
   entry: WishlistEntry;
   entries: WishlistEntry[];
@@ -413,7 +465,9 @@ function WishDetail({
   open: boolean;
   onOpenChange: (open: boolean) => void;
   onStart: (bookId: Id<"books">, readerIds: Id<"users">[]) => Promise<void>;
+  onDepart: (book: WishlistEntry["book"], bounds: BookBounds) => void;
 }) {
+  const { openBook } = useBookTransition();
   const update = useMutation(api.wishlist.update);
   const remove = useMutation(api.wishlist.remove);
   const markAlreadyRead = useMutation(api.wishlist.markAlreadyRead);
@@ -427,6 +481,7 @@ function WishDetail({
   const [readOpen, setReadOpen] = useState(false);
   const [rating, setRating] = useState(0);
   const [review, setReview] = useState("");
+  const cover = useRef<HTMLDivElement>(null);
 
   const startReading = async (all: boolean) => {
     setBusy(true);
@@ -436,7 +491,10 @@ function WishDetail({
         toast.error("Choose at least one reader.");
         return;
       }
+      const source = cover.current?.querySelector(".cover-shell");
+      const bounds = source && bookBounds(source);
       await onStart(entry.book._id, ids);
+      if (bounds?.width && bounds.height) onDepart(entry.book, bounds);
       toast.success(all ? "Moved to Currently Reading — together." : "Moved to Currently Reading.");
       onOpenChange(false);
     } catch (error) {
@@ -449,7 +507,7 @@ function WishDetail({
   return (
     <>
       <Dialog open={open} onOpenChange={onOpenChange}>
-        <DialogContent className="max-h-[92vh] overflow-y-auto bg-card sm:max-w-2xl">
+        <DialogContent className="max-h-[92vh] overflow-y-auto bg-card sm:max-w-2xl" data-transition-book>
           <DialogHeader>
             <p className="label-caps">A wish for later</p>
             <DialogTitle className="font-display text-2xl leading-tight">
@@ -459,11 +517,9 @@ function WishDetail({
           </DialogHeader>
           <div className="grid gap-5 py-1 sm:grid-cols-[160px_1fr]">
             <div>
-              <BookCover
-                title={entry.book.title}
-                author={entry.book.author}
-                coverUrl={entry.book.coverUrl}
-              />
+              <div ref={cover}>
+                <BookCover title={entry.book.title} author={entry.book.author} coverUrl={entry.book.coverUrl} />
+              </div>
               <div className="mt-3 space-y-1 text-[0.7rem] text-muted-foreground">
                 {entry.book.genre ? <p>{entry.book.genre}</p> : null}
                 {entry.book.language ? <p>{entry.book.language}</p> : null}
@@ -530,6 +586,16 @@ function WishDetail({
               </div>
 
               <div className="mt-4 flex flex-wrap items-center gap-2">
+                <Button variant="ghost" size="sm" onClick={(event) => {
+                  const card = document.getElementById(`wishlist-book-${entry.book._id}`);
+                  openBook(entry.book._id, {
+                    book: entry.book,
+                    source: event.currentTarget.closest("[data-transition-book]")?.querySelector<HTMLElement>(".cover-shell"),
+                    returnTarget: card?.querySelector<HTMLElement>(".cover-shell"),
+                    focus: card,
+                  });
+                  onOpenChange(false);
+                }}>Open book</Button>
                 <Select
                   value={myEntry?.item.priority ?? "soon"}
                   onValueChange={async (value) => {

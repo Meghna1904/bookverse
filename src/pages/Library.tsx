@@ -1,4 +1,6 @@
 import { api } from "@/lib/data-api";
+import { BookMapLink } from "@/components/bookverse/BookMapLink";
+import { toMapBook } from "@/lib/book-map";
 import type { Id } from "@/lib/db-types";
 import { requireSupabase } from "@/lib/supabase";
 import {
@@ -298,6 +300,7 @@ export default function Library() {
                   </div>
                 </div>
                 <div className="mt-3 flex flex-wrap items-center gap-1.5">
+                  <BookMapLink book={toMapBook({ ...document, _id: document.bookId, author: document.author || "Unknown author", pageCount: document.totalPages, coverUrl, privateEdition: document.visibility === "private" }, document._id)} compact />
                   <Button
                     asChild
                     size="sm"

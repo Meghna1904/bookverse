@@ -1,3 +1,7 @@
+import type { ReadingPaceInterval } from "./reading-pace";
+import type { MapBook } from "./book-map";
+import type { DecorMap } from "./shelf-decor";
+
 export type DbRow = Record<string, any> & { _id: string; id?: string };
 export type ReaderRow = { userId: string; profileId?: string; displayName: string; avatarUrl?: string | null; favoriteGenres: string[]; languages: string[]; isSample?: boolean; [key: string]: any };
 export type MemoryRow = { id: string; kind: "book" | "document"; status: "completed" | "reading" | "wishlist" | "document"; title: string; author: string; coverUrl: string | null; date: number; readerIds: string[]; readers: { userId: string; displayName: string; avatarUrl: string | null }[]; together: boolean; bookId?: string; documentId?: string; review?: string; note?: string; rating?: number; progress?: number; currentPage?: number; pageCount?: number };
@@ -32,9 +36,11 @@ export type QueryResultMap = {
   "households.bootstrap": { signedIn: true; hasHousehold: true; me: ReaderRow; household: DbRow; members: ReaderRow[]; hasPhoto: boolean };
   "users.currentUser": { _id: string; name: string; image?: string | null; email?: string | null } | null;
   "books.shelf": { items: { book: DbRow; records: DbRow[] }[]; readers: ReaderRow[] };
+  "shelf.decor": DecorMap;
   "books.memories": { items: MemoryRow[]; readers: ReaderRow[]; myUserId: string };
   "books.recentDiscoveries": DbRow[];
-  "books.bookDetail": { book: DbRow; coverUrl: string | null; records: DbRow[]; readers: ReaderRow[]; wishes: DbRow[]; documents: DbRow[]; history: DbRow[]; myUserId: string } | null;
+  "books.mapLibrary": MapBook[];
+  "books.bookDetail": { book: DbRow; coverUrl: string | null; records: (DbRow & { pace: ReadingPaceInterval[] })[]; readers: ReaderRow[]; wishes: DbRow[]; documents: DbRow[]; history: DbRow[]; myUserId: string } | null;
   "wishlist.list": { items: { item: DbRow; book: DbRow }[]; readers: ReaderRow[]; myUserId: string };
   "library.list": { items: { document: DbRow; progress: DbRow | null; ownerName: string; isMine: boolean; coverUrl: string | null }[]; readers: ReaderRow[]; myUserId: string };
   "library.get": { document: DbRow; progress: DbRow | null; coverUrl: string | null; canEdit: boolean } | null;
@@ -56,10 +62,15 @@ export const api = {
     saveAvatar: m("households.saveAvatar"),
   },
   users: { currentUser: q<QueryResultMap["users.currentUser"]>("users.currentUser") },
+  shelf: {
+    decor: q<QueryResultMap["shelf.decor"]>("shelf.decor"),
+    saveDecor: m("shelf.saveDecor"),
+  },
   books: {
     shelf: q<QueryResultMap["books.shelf"]>("books.shelf"),
     memories: q<QueryResultMap["books.memories"]>("books.memories"),
     recentDiscoveries: q<QueryResultMap["books.recentDiscoveries"]>("books.recentDiscoveries"),
+    mapLibrary: q<QueryResultMap["books.mapLibrary"]>("books.mapLibrary"),
     bookDetail: q<QueryResultMap["books.bookDetail"]>("books.bookDetail"),
     updateDetails: m("books.updateDetails"),
     updateRecord: m("books.updateRecord"),

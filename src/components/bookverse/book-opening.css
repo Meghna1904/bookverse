@@ -1,0 +1,106 @@
+.book-opening {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  pointer-events: none;
+  --opening-paper: #e5d6ba;
+  --opening-rim: #b09a75;
+}
+
+.dark .book-opening {
+  --opening-paper: #cbbc9e;
+  --opening-rim: #958367;
+}
+
+.opening-stage, .opening-ambient, .opening-page-reveal {
+  position: absolute;
+  inset: 0;
+}
+
+.opening-stage { overflow: hidden; }
+
+.opening-ambient {
+  background:
+    radial-gradient(ellipse at 50% 38%, color-mix(in oklab, var(--opening-tint) 33%, transparent), transparent 72%),
+    color-mix(in oklab, var(--background) 97%, transparent);
+}
+
+.opening-page-reveal {
+  inset: 0 auto auto 0;
+  transform-origin: top left;
+  background: linear-gradient(96deg, var(--background) 13%, color-mix(in oklab, var(--opening-paper) 24%, var(--background)) 54%, var(--background) 95%);
+}
+
+.opening-object {
+  position: absolute;
+  inset: 0 auto auto 0;
+  transform-origin: top left;
+}
+
+.opening-volume, .opening-spine { position: absolute; inset: 0; }
+.opening-volume .edition-object { aspect-ratio: auto; height: 100%; perspective: 1060px; }
+.opening-volume .edition-front { overflow: hidden; }
+.opening-spine-layout { position: relative; transform-origin: top left; }
+.opening-flat-spine { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%) rotate(90deg); }
+.opening-spine .book-spine { width: 100%; height: 100%; }
+
+.edition-endpaper, .opening-leaf {
+  background:
+    linear-gradient(90deg, #2f1e104a, transparent 10%, #fff3 66%, #301d092d),
+    var(--opening-paper);
+}
+
+.edition-endpaper { inset: 0; transform: rotateY(180deg); border: 3px solid var(--volume-cloth); border-radius: 2px 4px 4px 2px; }
+.opening-leaf {
+  position: absolute;
+  inset: 1% 1.3% 1% .6%;
+  transform: translateZ(calc(var(--volume-depth) / 2 - 2px));
+  box-shadow: inset 0 0 0 1px var(--opening-rim);
+  border-radius: 1px 5px 4px 1px;
+}
+.opening-left-leaf { transform: translateZ(calc(var(--volume-depth) / 2 - 1px)) rotateY(-172deg); transform-origin: left center; }
+.opening-sheet {
+  position: absolute;
+  inset: 1% 1.3% 1% .6%;
+  transform-origin: left center;
+  transform-style: preserve-3d;
+}
+.opening-fold {
+  position: absolute;
+  top: 0;
+  left: 100%;
+  width: 100%;
+  height: 100%;
+  transform-origin: left center;
+  transform-style: preserve-3d;
+}
+.opening-sheet > .opening-fold { left: 0; width: 20%; }
+.opening-paper-surface {
+  position: absolute;
+  inset: 0 -1px 0 0;
+  background: linear-gradient(90deg, #30211135, transparent 24%, #fff2 82%, #644b2929), var(--opening-paper);
+  border-block: 1px solid var(--opening-rim);
+  transform: translateZ(1px);
+}
+.opening-fold:last-child > .opening-paper-surface { border-inline-end: 1px solid var(--opening-rim); }
+.opening-status {
+  position: absolute;
+  inset: auto 1rem max(8vh, env(safe-area-inset-bottom)) 1rem;
+  color: var(--foreground);
+  font: italic 1rem var(--font-display);
+  text-align: center;
+}
+.opening-status button { display: block; margin: .4rem auto 0; min-height: 2.75rem; padding-inline: .8rem; pointer-events: auto; text-decoration: underline; text-underline-offset: .22em; font: .82rem var(--font-sans, sans-serif); }
+.book-transition-mask { visibility: hidden; }
+.book-transition-arriving .edition-turntable { visibility: hidden; }
+.book-transition-arriving .journal-title,
+.book-transition-arriving .journal-desk { animation: book-opening-reveal .4s var(--journal-ease) both; }
+.book-transition-arriving .journal-desk { animation-delay: .07s; }
+@keyframes book-opening-reveal { from { opacity: 0; } to { opacity: 1; } }
+@media (prefers-reduced-motion: reduce) {
+  .book-transition-arriving .journal-title,
+  .book-transition-arriving .journal-desk { animation: none; }
+}
+.book-transition-source { visibility: hidden; }
+.book-transition-error { margin-block: 2rem; padding: 2rem; text-align: center; }
+.book-transition-error button { margin: 1rem .45rem 0; }

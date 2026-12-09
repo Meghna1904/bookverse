@@ -1,0 +1,138 @@
+/* Shelf objects and local light. */
+
+.shelf-page .shelf-stage { position: relative; }
+.shelf-stage:has(.sd-layer) .shelf-display-row { padding-right: 4.9rem; }
+
+.sd-layer {
+  position: absolute;
+  left: 0.3rem;
+  right: 0.3rem;
+  bottom: 1.1rem;
+  height: 0;
+  z-index: 6;
+  pointer-events: none;
+}
+
+/* ---- objects ---- */
+.sd-object {
+  position: absolute;
+  bottom: 0;
+  pointer-events: auto;
+  transition: filter 0.18s ease-out;
+}
+.sd-object::after {
+  content: "";
+  position: absolute;
+  left: 8%;
+  right: 8%;
+  bottom: -2px;
+  height: 6px;
+  border-radius: 50%;
+  background: radial-gradient(ellipse at center, rgba(18, 10, 4, 0.5), rgba(18, 10, 4, 0));
+  pointer-events: none;
+  z-index: -1;
+}
+.sd-hit {
+  display: block;
+  width: 100%;
+  height: 100%;
+  padding: 0;
+  border: 0;
+  background: none;
+  cursor: pointer;
+  color: inherit;
+  transition: transform 0.16s ease-out, filter 0.16s ease-out;
+}
+.sd-hit .sd-art { display: block; width: 100%; height: 100%; overflow: visible; }
+.sd-hit:hover { transform: translateY(-1px); }
+.sd-hit:hover .sd-art { filter: brightness(1.05); }
+.sd-hit:focus-visible { outline: 2px solid var(--gold); outline-offset: 2px; border-radius: 4px; }
+.sd-object:focus-within { z-index: 3; }
+
+/* candle and lamp light */
+.sd-light {
+  position: absolute;
+  bottom: -4px;
+  height: 190px;
+  translate: -50% 0;
+  pointer-events: none;
+  border-radius: 50%;
+  background:
+    radial-gradient(ellipse 60% 70% at 50% 92%, rgba(255, 198, 122, 0.4), rgba(255, 186, 104, 0.13) 46%, transparent 72%);
+  mix-blend-mode: screen;
+  opacity: 0.9;
+}
+.sd-layer .sd-light:nth-of-type(even) { animation: sd-flicker 2.6s ease-in-out infinite; }
+@keyframes sd-flicker {
+  0%, 100% { opacity: 0.88; }
+  35% { opacity: 1; }
+  70% { opacity: 0.78; }
+}
+
+/* flame, steam and page life */
+.sd-flame { transform-box: fill-box; transform-origin: bottom center; animation: sd-flame 1.5s ease-in-out infinite; }
+@keyframes sd-flame {
+  0%, 100% { scale: 1 1; rotate: 0deg; }
+  30% { scale: 0.94 1.06; rotate: -2deg; }
+  65% { scale: 1.04 0.95; rotate: 2deg; }
+}
+.sd-steam { animation: sd-steam 3.6s ease-out infinite; }
+@keyframes sd-steam {
+  0% { opacity: 0; translate: 0 3px; }
+  35% { opacity: 0.7; }
+  100% { opacity: 0; translate: 1px -7px; }
+}
+.sd-page { transform-box: fill-box; animation: sd-leaf 6.5s ease-in-out infinite; transform-origin: left center; }
+@keyframes sd-leaf {
+  0%, 82%, 100% { scale: 1 1; }
+  88% { scale: 0.2 1; }
+  94% { scale: 1 1; }
+}
+.sd-cat-tail { transform-box: fill-box; transform-origin: left center; animation: sd-tail 7s ease-in-out infinite; }
+@keyframes sd-tail {
+  0%, 70%, 100% { rotate: 0deg; }
+  76% { rotate: -7deg; }
+  84% { rotate: 4deg; }
+}
+.sd-cat-eyes { animation: sd-catblink 11s infinite; transform-box: fill-box; transform-origin: center; }
+@keyframes sd-catblink {
+  0%, 94%, 100% { opacity: 1; }
+  96% { opacity: 0.15; }
+}
+.sd-car-wheel { transform-box: fill-box; transform-origin: center; }
+.sd-platter { transform-box: fill-box; transform-origin: center; animation: sd-spin 7.5s linear infinite; animation-play-state: paused; }
+.sd-object[data-playing="spin"] .sd-platter { animation-play-state: running; }
+@keyframes sd-spin { to { rotate: 360deg; } }
+.sd-object[data-playing="spin"] .sd-art { animation: sd-globeturn 1.1s ease-out; }
+@keyframes sd-globeturn { to { rotate: 360deg; } }
+.sd-object[data-playing="roll"] .sd-art { animation: sd-roll 1.3s cubic-bezier(0.3, 0.7, 0.4, 1); }
+@keyframes sd-roll {
+  0% { translate: 0 0; }
+  22% { translate: 7px -2px; }
+  55% { translate: -3px 0; }
+  100% { translate: 0 0; }
+}
+.sd-object[data-playing="roll"] .sd-car-wheel { animation: sd-wheel 1.3s linear; }
+@keyframes sd-wheel { to { rotate: 300deg; } }
+.sd-object[data-playing="stretch"] .sd-art { animation: sd-catstretch 1.1s ease-in-out; transform-origin: bottom center; }
+@keyframes sd-catstretch {
+  0%, 100% { scale: 1 1; }
+  45% { scale: 1.06 0.9; }
+}
+.sd-object[data-playing="page"] .sd-page { animation: sd-leaf 1s ease-in-out 2; }
+
+/* static fallback for a list view */
+.shelf-pair[data-view="catalogue"] .sd-layer { display: none; }
+
+/* pause everything when the shelf is out of view or the tab is hidden */
+.shelf-page[data-decor-paused="true"] .sd-layer * { animation-play-state: paused !important; }
+
+@media (max-width: 640px) {
+  .shelf-stage:has(.sd-layer) .shelf-display-row { padding-right: 3.4rem; }
+  .sd-object[data-kind="e30"], .sd-object[data-kind="nsx"], .sd-object[data-kind="turntable"] { display: none; }
+  .sd-layer { left: 0.15rem; right: 0.15rem; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .sd-layer * { animation: none !important; transition: none !important; }
+}

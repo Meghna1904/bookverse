@@ -1,4 +1,6 @@
 import { api } from "@/lib/data-api";
+import { BookMapLink } from "@/components/bookverse/BookMapLink";
+import { toMapBook } from "@/lib/book-map";
 import {
   Avatar,
   BookCover,
@@ -169,10 +171,10 @@ export default function Profiles() {
             {person.reading.length ? (
               <div className="space-y-2.5">
                 {person.reading.map(({ record, book }) => (
+                  <div key={record._id} className="relative" data-map-source>
                   <Link
-                    key={record._id}
                     to={book ? `/book/${book._id}` : "/home"}
-                    className="paper-card flex items-center gap-3 rounded-md p-2.5 transition hover:border-olive/40"
+                    className="paper-card flex items-center gap-3 rounded-md p-2.5 pr-12 transition hover:border-olive/40"
                   >
                     <BookCover
                       title={book?.title ?? "Untitled"}
@@ -198,6 +200,8 @@ export default function Profiles() {
                       {readingPercent(record.currentPage, book?.pageCount)}%
                     </span>
                   </Link>
+                  {book && <BookMapLink book={toMapBook(book)} compact className="absolute top-1/2 right-1 -translate-y-1/2" />}
+                  </div>
                 ))}
               </div>
             ) : (
@@ -217,10 +221,10 @@ export default function Profiles() {
               <div className="paper-panel rounded-md p-3.5">
                 <div className="flex flex-wrap gap-2">
                   {person.finished.slice(0, 10).map(({ record, book }) => (
+                    <div key={record._id} className="relative" data-map-source>
                     <Link
-                      key={record._id}
                       to={book ? `/book/${book._id}` : "/shelf"}
-                      className="w-14 shrink-0 transition hover:-translate-y-0.5"
+                      className="block w-14 shrink-0 transition hover:-translate-y-0.5"
                       title={`${book?.title} · ${formatDate(record.completionDate)}`}
                     >
                       <BookCover
@@ -229,6 +233,8 @@ export default function Profiles() {
                         coverUrl={book?.coverUrl}
                       />
                     </Link>
+                    {book && <BookMapLink book={toMapBook(book)} compact className="shelf-map-link" />}
+                    </div>
                   ))}
                 </div>
                 {person.finished.length > 10 ? (

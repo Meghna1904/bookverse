@@ -1,5 +1,6 @@
 
 export type CatalogueBook = {
+  ratingSource?: string;
   title: string;
   author: string;
   isbn?: string;
@@ -294,6 +295,7 @@ export function fromGoogleVolume(volume: GoogleVolume): CatalogueBook & { rating
     series: info.seriesInfo?.shortSeriesBookTitle,
     externalRef: `google:${volume.id}`,
     rating: info.averageRating,
+    ratingSource: info.averageRating ? "Google Books" : undefined,
   };
 }
 
