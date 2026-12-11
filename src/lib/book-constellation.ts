@@ -363,9 +363,8 @@ export function createBookConstellation(stage: HTMLDivElement) {
   scene.add(orbits);
 
   const camera = new THREE.PerspectiveCamera(35, 1, .1, 120);
-  // Aim a little to the right of the centre book, so it opens left of centre and the field runs right.
-  const aimX = () => (mobile ? .45 : .92);
-  const target = new THREE.Vector3(.92, rootY - 1.15, 0);
+  // Aim straight at the centre book, so it sits in the middle of the stage.
+  const target = new THREE.Vector3(0, rootY - .45, 0);
   const ray = new THREE.Raycaster();
   const pointer = new THREE.Vector2();
   const point = new THREE.Vector3();
@@ -599,7 +598,6 @@ export function createBookConstellation(stage: HTMLDivElement) {
 
   function setBooks(book: MapBook, key: string, positions: Position[], smallScreen: boolean) {
     mobile = smallScreen;
-    target.x = aimX();
     buildGuides();
     if (rootKey !== key) {
       rootKey = key;
