@@ -1,22 +1,20 @@
-import { BookmarkPlus, ChevronDown, Grid2X2, List, Network, RotateCcw, Search, X } from "lucide-react";
+import { ChevronDown, Grid2X2, List, Network, RotateCcw, Search } from "lucide-react";
 import { motion, useReducedMotion } from "framer-motion";
 import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { Link, useLocation, useNavigate, useSearchParams } from "react-router";
-import { toast } from "sonner";
 import { api } from "@/lib/data-api";
-import { useMutation, useQueryState } from "@/lib/data-hooks";
-import { bookPayload, CURATED_BOOKS, errorMessage, spinePalette } from "@/lib/bookverse";
+import { useQueryState } from "@/lib/data-hooks";
+import { CURATED_BOOKS, spinePalette } from "@/lib/bookverse";
 import { editionArt, sampleCoverAccent, type EditionBook } from "@/lib/edition-art";
-import { connections, genres, kinds, mapBookKey, mapCover, mapPath, mergeBook, normalize, sameWork, uniqueBooks, type Connection, type Kind, type MapBook } from "@/lib/book-map";
-import { catalogueDescription, findNeighbours, resolveCatalogueBook, searchCatalogue } from "@/lib/book-map-catalogue";
-import { visibleConnections } from "@/lib/book-map-layout";
+import { connections, kinds, mapBookKey, mapCover, mapPath, mergeBook, normalize, sameWork, uniqueBooks, type Connection, type Kind, type MapBook } from "@/lib/book-map";
+import { findNeighbours, resolveCatalogueBook, searchCatalogue } from "@/lib/book-map-catalogue";
+import { connectionColors, visibleConnections } from "@/lib/book-map-layout";
 import { reveal } from "@/lib/motion";
 import { BookCover } from "@/components/bookverse/primitives";
 import { BookMapCanvas } from "@/components/bookverse/BookMapCanvas";
 import { CataloguePreview } from "@/components/bookverse/CataloguePreview";
 import { BookOpeningScene } from "@/components/bookverse/BookOpeningScene";
 import type { BookMapState } from "@/components/bookverse/BookMapLink";
-import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import "./book-map.css";
 
 const empty: MapBook[] = [];
@@ -94,7 +92,7 @@ function MapRoom({ seed, route, library, libraryError, navigate }: {
   const kind = storedKind !== "all" && !all.some((entry) => entry.kind === storedKind) ? "all" : storedKind;
   const groups = (Object.keys(kinds) as Kind[]).filter((group) => all.some((entry) => entry.kind === group));
   const more = expanded?.key === routeKey ? expanded.values : [];
-  const shown = visibleConnections(all, kind, more, mobile ? 6 : 10);
+  const shown = useMemo(() => visibleConnections(all, kind, expanded?.key === routeKey ? expanded.values : [], kind === "all" ? (mobile ? 12 : 18) : (mobile ? 8 : 12)), [all, kind, expanded, routeKey, mobile]);
   const trail = route?.trail?.length ? route.trail : [seed];
   const base = editionArt(root).accent ?? spinePalette(root.title).bg;
   const tone = tint?.url && tint.url === root.coverUrl ? tint.color : base;
@@ -160,8 +158,7 @@ function MapRoom({ seed, route, library, libraryError, navigate }: {
   };
 
   /** Page-turning flight from the cover on the ring, then the exhibition preview. */
-  const inspect = (book: MapBook, entry?: Connection, source?: HTMLElement) => {
-    const bounds = source?.querySelector<HTMLElement>(".cover-shell")?.getBoundingClientRect();
+  const inspect = (book: MapBook, entry?: Connection, bounds?: DOMRect) => {
     const short = performance.now() - lastFlip.current < 14_000;
     lastFlip.current = performance.now();
     setPreviewOrigin(bounds && bounds.width > 0 ? bounds : undefined);
@@ -182,7 +179,7 @@ function MapRoom({ seed, route, library, libraryError, navigate }: {
   return (
     <div className="book-map" onKeyDown={(event) => { if (event.key === "Escape" && search) { dismissSearch(); searchInput.current?.focus(); } }}>
       <motion.header className="map-heading" initial={reduced ? false : { opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }} transition={reveal}>
-        <div><h1>Book Map</h1><p>Follow the connections between books.</p></div>
+        <div><h1>Book Map</h1><p>Drag to turn the orbits. Select a book to see its connection.</p></div>
         <div className="map-search" onBlur={(event) => { if (!event.currentTarget.contains(event.relatedTarget)) dismissSearch(); }}>
           <form role="search" onSubmit={lookup}>
             <Search aria-hidden size={18} />
@@ -204,7 +201,7 @@ function MapRoom({ seed, route, library, libraryError, navigate }: {
         <button className="map-control" type="button" onClick={enterList}>{view === "map" ? <List size={16} /> : <Network size={16} />}{view === "map" ? "List view" : "Map view"}</button>
       </div>
       <div className="map-stage-wrap">
-        {view === "map" ? <BookMapCanvas key={reset} book={root} items={shown} mobile={mobile} selected={active?.book} onSelect={inspect} origin={route?.origin} tint={tone} /> : (
+        {view === "map" ? <BookMapCanvas key={reset} book={root} rootKey={routeKey} connections={all} items={shown} mobile={mobile} selected={active?.book} onSelect={inspect} tint={tone} /> : (
           <div className="map-list">
             <button type="button" className="map-list-row" onClick={() => inspect(root)}><BookCover title={root.title} author={root.author} coverUrl={mapCover(root)} /><span><strong>{root.title}</strong><small>{root.author} · Centre book</small></span></button>
             {groups.filter((group) => kind === "all" || group === kind).map((group) => (
@@ -231,11 +228,13 @@ function MapRoom({ seed, route, library, libraryError, navigate }: {
       <div className="map-filter-row">
         <div className="map-filters" role="group" aria-label="Filter relationships">
           <button type="button" aria-pressed={kind === "all"} onClick={() => setFilter({ key: routeKey, value: "all" })}>All connections</button>
-          {groups.map((group) => <button key={group} type="button" aria-pressed={kind === group} onClick={() => setFilter({ key: routeKey, value: group })}>{kinds[group]}</button>)}
+          {groups.map((group) => <button key={group} type="button" aria-pressed={kind === group} onClick={() => setFilter({ key: routeKey, value: group })}>
+            <span className="map-filter-swatch" style={{ backgroundColor: connectionColors[group] }} aria-hidden />{kinds[group]}
+          </button>)}
         </div>
         {view === "map" && groups.length > 0 && (
           <details className="map-expand">
-            <summary><Grid2X2 size={15} /> Clusters <ChevronDown size={13} /></summary>
+            <summary><Grid2X2 size={15} /> More books <ChevronDown size={13} /></summary>
             <div>{groups.filter((group) => kind === "all" || kind === group).map((group) => {
               const total = all.filter((entry) => entry.kind === group).length;
               const count = shown.filter((entry) => entry.kind === group).length;

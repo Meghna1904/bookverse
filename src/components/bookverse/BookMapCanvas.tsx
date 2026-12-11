@@ -1,198 +1,187 @@
-import { AnimatePresence, motion, useMotionValue, useReducedMotion, useSpring, useTransform } from "framer-motion";
-import { ArrowDownLeft, Focus, Minus, Plus, RotateCcw, RotateCw } from "lucide-react";
-import { useEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent, type ReactNode } from "react";
+import { motion, useReducedMotion } from "framer-motion";
+import { Focus, Minus, Pause, Play, Plus, RotateCcw, RotateCw } from "lucide-react";
+import { useEffect, useMemo, useRef, useState, type PointerEvent } from "react";
+import { createBookConstellation, type BookConstellation } from "@/lib/book-constellation";
 import { kinds, mapBookKey, mapCover, type Connection, type MapBook } from "@/lib/book-map";
-import { bookMapLayout } from "@/lib/book-map-layout";
-import { luxe, reveal, spring, stagger } from "@/lib/motion";
-import type { MapOrigin } from "./BookMapLink";
+import { bookMapPositions } from "@/lib/book-map-layout";
 import { BookCover } from "./primitives";
 
-const clampZoom = (value: number) => Math.max(.65, Math.min(2.6, value));
-const wrapDegrees = (value: number) => ((value + 180) % 360 + 360) % 360 - 180;
+type Point = { x: number; y: number };
+const sensitivity = .009;
 
-export function BookMapCanvas({ book, items, mobile, selected, onSelect, origin, tint }: {
-  book: MapBook; items: Connection[]; mobile: boolean; selected?: MapBook; onSelect: (book: MapBook, entry?: Connection, source?: HTMLElement) => void;
-  origin?: MapOrigin; tint: string;
+export function BookMapCanvas({ book, rootKey, items, connections, mobile, selected, onSelect, tint }: {
+  book: MapBook;
+  rootKey: string;
+  items: Connection[];
+  connections: Connection[];
+  mobile: boolean;
+  selected?: MapBook;
+  onSelect: (book: MapBook, entry?: Connection, bounds?: DOMRect) => void;
+  tint: string;
 }) {
   const stage = useRef<HTMLDivElement>(null);
-  const reduced = useReducedMotion();
+  const scene = useRef<BookConstellation | null>(null);
+  const reduced = Boolean(useReducedMotion());
+  const [playing, setPlaying] = useState(true);
+  const [unavailable, setUnavailable] = useState(false);
+  const [hover, setHover] = useState<string>();
+  const [focused, setFocused] = useState<string>();
+  const engaged = hover ?? focused;
+  const connection = items.find((entry) => mapBookKey(entry.book) === engaged);
+  const inspected = connection?.book ?? book;
   const rootId = mapBookKey(book);
   const selectedId = selected && mapBookKey(selected);
-  const layout = useMemo(() => bookMapLayout(items, mobile), [items, mobile]);
-  const [size, setSize] = useState({ w: 0, h: 0, left: 0, top: 0 });
-  const [hover, setHover] = useState<string>();
-  const panX = useMotionValue(0);
-  const panY = useMotionValue(0);
-  const zoomTarget = useMotionValue(1);
-  const rotateTarget = useMotionValue(0);
-  const zoom = useSpring(zoomTarget, luxe);
-  const smoothedX = useSpring(panX, luxe);
-  const smoothedY = useSpring(panY, luxe);
-  const ring = useSpring(rotateTarget, luxe);
-  const counter = useTransform(reduced ? rotateTarget : ring, (value) => -value);
-  const pointers = useRef(new Map<number, { x: number; y: number }>());
-  const drag = useRef<{ mode: "rotate" | "pan"; angle: number; rotate: number } | undefined>(undefined);
-  const fit = size.w ? Math.min(size.w / layout.width, size.h / layout.height) : 1;
+  const positions = useMemo(() => bookMapPositions(connections, items), [connections, items]);
 
-  const angleAt = (clientX: number, clientY: number) => {
-    const centreX = size.left + size.w / 2 + panX.get() * fit * zoomTarget.get();
-    const centreY = size.top + size.h / 2 + panY.get() * fit * zoomTarget.get();
-    return Math.atan2(clientY - centreY, clientX - centreX) * 180 / Math.PI;
-  };
+  const pointers = useRef(new Map<number, Point>());
+  const gesture = useRef<{ start: Point; moved: boolean; time: number; speed: number } | null>(null);
 
   useEffect(() => {
     const node = stage.current;
     if (!node) return;
-    const measure = () => {
-      const bounds = node.getBoundingClientRect();
-      setSize({ w: bounds.width, h: bounds.height, left: bounds.left, top: bounds.top });
-    };
-    const observer = new ResizeObserver(measure);
-    observer.observe(node);
+    let constellation: BookConstellation;
+    try {
+      constellation = createBookConstellation(node);
+    } catch {
+      const fallback = requestAnimationFrame(() => setUnavailable(true));
+      return () => cancelAnimationFrame(fallback);
+    }
+    scene.current = constellation;
     const wheel = (event: WheelEvent) => {
-      if (event.ctrlKey || event.metaKey) {
-        event.preventDefault();
-        zoomTarget.set(clampZoom(zoomTarget.get() * Math.exp(-event.deltaY * .006)));
-        return;
-      }
-      // The listener sits on the canvas, so the ring turns whenever the cursor is over the map.
       event.preventDefault();
-      rotateTarget.set(rotateTarget.get() - event.deltaY * .16);
+      const delta = event.deltaMode === 1 ? event.deltaY * 16 : event.deltaY;
+      constellation.zoom(Math.exp(-Math.max(-150, Math.min(150, delta)) * .0015));
     };
     node.addEventListener("wheel", wheel, { passive: false });
-    return () => { observer.disconnect(); node.removeEventListener("wheel", wheel); };
-  }, [rotateTarget, zoomTarget]);
+    const canvas = node.querySelector("canvas");
+    const contextLost = () => setUnavailable(true);
+    const contextRestored = () => setUnavailable(false);
+    canvas?.addEventListener("webglcontextlost", contextLost);
+    canvas?.addEventListener("webglcontextrestored", contextRestored);
+    return () => {
+      node.removeEventListener("wheel", wheel);
+      canvas?.removeEventListener("webglcontextlost", contextLost);
+      canvas?.removeEventListener("webglcontextrestored", contextRestored);
+      constellation.dispose();
+      scene.current = null;
+    };
+  }, []);
 
-  const setZoom = (value: number) => zoomTarget.set(clampZoom(value));
-  const recenter = () => { panX.set(0); panY.set(0); };
-  const resetCamera = () => { recenter(); rotateTarget.set(0); setZoom(1); };
-  const turn = (degrees: number) => rotateTarget.set(rotateTarget.get() + degrees);
+  useEffect(() => { scene.current?.setReduced(reduced); }, [reduced]);
+  useEffect(() => { scene.current?.setPlaying(playing); }, [playing]);
+  useEffect(() => { scene.current?.setBooks(book, rootKey, positions, mobile); }, [book, rootKey, positions, mobile]);
+  useEffect(() => { scene.current?.highlight(engaged, selectedId); }, [engaged, selectedId]);
+  useEffect(() => { scene.current?.setTint(tint); }, [tint]);
 
-  const pointerDown = (event: PointerEvent<HTMLDivElement>) => {
-    if (event.button !== 0 || (event.target as Element).closest("button")) return;
-    event.currentTarget.focus({ preventScroll: true });
+  const open = (edition: MapBook, entry?: Connection) => onSelect(edition, entry, scene.current?.bounds(mapBookKey(edition)));
+
+  function pointerDown(event: PointerEvent<HTMLDivElement>) {
+    if (event.button !== 0 || !scene.current) return;
+    const point = { x: event.clientX, y: event.clientY };
+    pointers.current.set(event.pointerId, point);
+    if (pointers.current.size === 1) {
+      gesture.current = { start: point, moved: false, time: event.timeStamp, speed: 0 };
+      event.currentTarget.dataset.pointerFocus = "true";
+      event.currentTarget.focus({ preventScroll: true });
+    } else if (gesture.current) {
+      gesture.current.moved = true;
+      gesture.current.speed = 0;
+    }
+    scene.current.grab();
     event.currentTarget.setPointerCapture(event.pointerId);
-    pointers.current.set(event.pointerId, { x: event.clientX, y: event.clientY });
-    drag.current = pointers.current.size === 1
-      ? event.shiftKey
-        ? { mode: "pan", angle: 0, rotate: rotateTarget.get() }
-        : { mode: "rotate", angle: angleAt(event.clientX, event.clientY), rotate: rotateTarget.get() }
-      : undefined;
-  };
-  const move = (event: PointerEvent<HTMLDivElement>) => {
+    setHover(undefined);
+  }
+
+  function pointerMove(event: PointerEvent<HTMLDivElement>) {
     const previous = pointers.current.get(event.pointerId);
-    if (!previous) return;
-    const next = { x: event.clientX, y: event.clientY };
-    if (pointers.current.size > 1) {
-      const other = [...pointers.current].find(([id]) => id !== event.pointerId)?.[1];
-      if (other) {
-        const distance = Math.hypot(previous.x - other.x, previous.y - other.y);
-        if (distance > 10) setZoom(zoomTarget.get() * Math.hypot(next.x - other.x, next.y - other.y) / distance);
+    const drag = gesture.current;
+    if (!previous || !drag) {
+      if (event.pointerType === "mouse" && !pointers.current.size) {
+        const hit = scene.current?.pick(event.clientX, event.clientY, true);
+        event.currentTarget.style.cursor = hit ? "pointer" : "";
+        setHover(hit && mapBookKey(hit.book));
       }
-      drag.current = undefined;
-    } else if (drag.current?.mode === "pan") {
-      panX.set(panX.get() + (next.x - previous.x) / fit);
-      panY.set(panY.get() + (next.y - previous.y) / fit);
-    } else if (drag.current?.mode === "rotate") {
-      rotateTarget.set(drag.current.rotate + wrapDegrees(angleAt(next.x, next.y) - drag.current.angle));
+      return;
+    }
+    const next = { x: event.clientX, y: event.clientY };
+    const other = [...pointers.current].find(([id]) => id !== event.pointerId)?.[1];
+    if (other) {
+      const distance = Math.hypot(previous.x - other.x, previous.y - other.y);
+      if (distance > 6) scene.current?.zoom(Math.hypot(next.x - other.x, next.y - other.y) / distance);
+    } else if (drag.moved || Math.hypot(next.x - drag.start.x, next.y - drag.start.y) > 4) {
+      const from = drag.moved ? previous : drag.start;
+      const radians = (next.x - from.x) * sensitivity;
+      const elapsed = Math.max(.008, (event.timeStamp - drag.time) / 1000);
+      scene.current?.drag(radians, (next.y - from.y) * .0015);
+      drag.speed = drag.speed * .28 + radians / elapsed * .72;
+      drag.time = event.timeStamp;
+      drag.moved = true;
     }
     pointers.current.set(event.pointerId, next);
-  };
-  const release = (event: PointerEvent<HTMLDivElement>) => {
-    pointers.current.delete(event.pointerId);
-    if (!pointers.current.size) drag.current = undefined;
-  };
-  useEffect(() => {
-    panX.set(0); panY.set(0); zoomTarget.set(1); rotateTarget.set(0);
-  }, [rootId, panX, panY, rotateTarget, zoomTarget]);
-  const originCenter = origin && size.w ? {
-    x: (origin.left + origin.width / 2 - size.left - size.w / 2) / fit,
-    y: (origin.top + origin.height / 2 - size.top - size.h / 2) / fit,
-    scale: Math.max(.22, Math.min(1.25, origin.height / (layout.main * 1.5 * fit))),
-  } : null;
+  }
 
-  const nodeView = (node: { id: string; book: MapBook; x: number; y: number; entry?: Connection }, i: number, primary: boolean): ReactNode => {
-    const width = primary ? layout.main : layout.cover;
-    const x = node.x - width / 2;
-    const y = node.y - width * .75;
-    const incoming = primary ? originCenter : null;
-    return <motion.div className="map-node" key={node.id} data-center={primary} data-active={selectedId === node.id}
-      style={primary ? undefined : { rotate: counter }}
-      initial={reduced ? false : { x: layout.cx - width / 2 + (incoming?.x ?? 0), y: layout.cy - width * .75 + (incoming?.y ?? 0), opacity: incoming ? 1 : 0, scale: incoming?.scale ?? .75 }}
-      animate={{ x, y, width, opacity: 1, scale: 1 }} exit={{ opacity: 0, scale: .84 }}
-      transition={reduced ? { duration: 0 } : { ...luxe, opacity: { duration: .3, delay: primary ? 0 : .26 + Math.min(i, 8) * stagger } }}>
-      <motion.button type="button" className="map-node-button" aria-label={node.entry ? `${node.book.title}, ${kinds[node.entry.kind]}` : `${node.book.title}, centre book`}
-        aria-pressed={selectedId === node.id} onClick={(event) => onSelect(node.book, node.entry, event.currentTarget)}
-        onMouseEnter={() => setHover(node.id)} onMouseLeave={() => setHover(undefined)} onFocus={() => setHover(node.id)} onBlur={() => setHover(undefined)}
-        whileHover={reduced ? undefined : primary ? { y: -6, rotateX: 2, rotateY: -3 } : { y: -6 }} whileTap={reduced ? undefined : { scale: .98 }} style={{ transformPerspective: 620 }} transition={spring}>
-        <BookCover title={node.book.title || "Opening book…"} author={node.book.author} coverUrl={mapCover(node.book)} />
-        {node.book.readBy?.length ? <span className="map-node-read" title={`Read by ${node.book.readBy.join(" and ")}`} aria-label={`Read by ${node.book.readBy.join(" and ")}`}>{node.book.readBy.map((name) => name[0]).join("·")}</span> : null}
-      </motion.button>
-      {node.entry && hover === node.id && <span className="map-node-label" aria-hidden>{kinds[node.entry.kind]}</span>}
-    </motion.div>;
-  };
+  function pointerEnd(event: PointerEvent<HTMLDivElement>) {
+    if (!pointers.current.delete(event.pointerId) || pointers.current.size) return;
+    const drag = gesture.current;
+    gesture.current = null;
+    const released = event.type === "pointerup";
+    scene.current?.release(released && drag?.moved && event.timeStamp - drag.time < 95 ? drag.speed : 0);
+    if (released && drag && !drag.moved) {
+      const hit = scene.current?.pick(event.clientX, event.clientY, false);
+      if (hit) open(hit.book, hit.entry);
+    }
+  }
 
   return (
-    <div className="map-atlas" style={{ "--map-cover-tint": tint } as CSSProperties}>
-      <motion.div className="map-atlas-wash" initial={false} animate={{ backgroundColor: tint }} transition={reduced ? { duration: 0 } : { duration: .65, delay: .12 }} />
-      <div className="map-atlas-grain" aria-hidden />
-      <div className="map-atlas-label" aria-hidden><span>BOOK MAP</span><span>{items.length} {items.length === 1 ? "connection" : "connections"}</span></div>
-      <div className="map-canvas" ref={stage} role="group" aria-label="Book cover map. Drag to turn the books in a circle, shift-drag to pan, arrow keys turn, plus and minus zoom."
-        tabIndex={0} onPointerDown={pointerDown} onPointerMove={move} onPointerUp={release} onPointerCancel={release} onLostPointerCapture={release}
+    <div className="map-atlas">
+      <motion.div className="map-atlas-wash" aria-hidden initial={false} animate={{ backgroundColor: tint }} transition={{ duration: reduced ? 0 : .75 }} />
+      <div className="map-atlas-label">{items.length} {items.length === 1 ? "connection" : "connections"}</div>
+      <div className="map-canvas" ref={stage} role="region" aria-label="3D book solar system. Drag to turn, scroll or pinch to zoom. Arrow keys rotate or tilt. Plus and minus zoom. Home resets the view."
+        tabIndex={unavailable ? -1 : 0} hidden={unavailable}
+        onPointerDown={pointerDown} onPointerMove={pointerMove} onPointerUp={pointerEnd} onPointerCancel={pointerEnd} onLostPointerCapture={pointerEnd}
+        onPointerLeave={(event) => { event.currentTarget.style.cursor = ""; setHover(undefined); }}
+        onBlur={(event) => { delete event.currentTarget.dataset.pointerFocus; }}
         onKeyDown={(event) => {
-          if (event.target !== event.currentTarget) return;
-          if (event.key === "ArrowLeft") { event.preventDefault(); turn(-18); }
-          else if (event.key === "ArrowRight") { event.preventDefault(); turn(18); }
-          else if (event.key === "ArrowUp") { event.preventDefault(); panY.set(panY.get() + 65); }
-          else if (event.key === "ArrowDown") { event.preventDefault(); panY.set(panY.get() - 65); }
-          else if (event.key === "=" || event.key === "+") setZoom(zoomTarget.get() * 1.18);
-          else if (event.key === "-") setZoom(zoomTarget.get() / 1.18);
-          else if (event.key === "Home") { event.preventDefault(); resetCamera(); }
-        }}>
-        {size.w > 0 && (
-          <div className="map-world" style={{ width: layout.width, height: layout.height, marginLeft: -layout.width / 2, marginTop: -layout.height / 2, transform: `scale(${fit})` }}>
-            <motion.div className="map-camera" data-browsing={Boolean(hover) || Boolean(selectedId)} style={{ x: reduced ? panX : smoothedX, y: reduced ? panY : smoothedY, scale: reduced ? zoomTarget : zoom }}>
-              <motion.div className="map-ring" style={{ rotate: reduced ? rotateTarget : ring, transformOrigin: `${layout.cx}px ${layout.cy}px` }}>
-                <svg className="map-lines" width={layout.width} height={layout.height} aria-hidden="true">
-                  <defs>
-                    <radialGradient id="map-line-gradient" gradientUnits="userSpaceOnUse" cx={layout.cx} cy={layout.cy} r={Math.max(layout.width, layout.height) / 2}>
-                      <stop offset="0%" stopColor="#f2d7a0" />
-                      <stop offset="46%" stopColor="#b2966a" />
-                      <stop offset="100%" stopColor="#6a5941" />
-                    </radialGradient>
-                  </defs>
-                  <AnimatePresence initial={false}>
-                    {layout.nodes.map(({ id, x, y }, i) => {
-                      const bend = (y - layout.cy) * .25;
-                      const d = `M ${layout.cx} ${layout.cy} C ${layout.cx + (x - layout.cx) * .41} ${layout.cy + bend}, ${x - (x - layout.cx) * .18} ${y - bend}, ${x} ${y}`;
-                      return <motion.path key={id} initial={reduced ? false : { pathLength: 0, opacity: 0 }}
-                        animate={{ d, pathLength: 1, opacity: hover === id || selectedId === id ? .95 : .34 }} exit={{ opacity: 0 }}
-                        transition={reduced ? { duration: 0 } : { ...reveal, pathLength: { duration: .52, delay: .18 + Math.min(i, 7) * stagger } }}
-                        d={d} className={hover === id || selectedId === id ? "map-line-active" : undefined} />;
-                    })}
-                  </AnimatePresence>
-                  {!reduced && layout.nodes.filter(({ id }) => hover === id || selectedId === id).map(({ id, x, y }) => {
-                    const bend = (y - layout.cy) * .25;
-                    return <path key={`flow-${id}`} className="map-line-flow" d={`M ${layout.cx} ${layout.cy} C ${layout.cx + (x - layout.cx) * .41} ${layout.cy + bend}, ${x - (x - layout.cx) * .18} ${y - bend}, ${x} ${y}`} />;
-                  })}
-                </svg>
-                <AnimatePresence>
-                  {layout.nodes.map((node, i) => nodeView({ ...node, book: node.entry.book }, i + 1, false))}
-                </AnimatePresence>
-              </motion.div>
-              {nodeView({ id: rootId, book, x: layout.cx, y: layout.cy }, 0, true)}
-            </motion.div>
-          </div>
-        )}
+          delete event.currentTarget.dataset.pointerFocus;
+          if (event.key === "ArrowLeft") scene.current?.turn(-Math.PI / 8, true);
+          else if (event.key === "ArrowRight") scene.current?.turn(Math.PI / 8, true);
+          else if (event.key === "ArrowUp") scene.current?.tilt(.06);
+          else if (event.key === "ArrowDown") scene.current?.tilt(-.06);
+          else if (event.key === "=" || event.key === "+") scene.current?.zoom(1.16);
+          else if (event.key === "-") scene.current?.zoom(1 / 1.16);
+          else if (event.key === "Home") scene.current?.reset();
+          else return;
+          event.preventDefault();
+        }} />
+
+      <div className={unavailable ? "map-webgl-fallback" : "map-keyboard-books"}>
+        {unavailable && <p>3D is unavailable on this device. You can still explore the books below.</p>}
+        {[{ book, entry: undefined }, ...items.map((entry) => ({ book: entry.book, entry }))].map(({ book: edition, entry }) => {
+          const id = mapBookKey(edition);
+          const label = entry ? kinds[entry.kind] : "Main book";
+          return <button type="button" key={id} onClick={() => open(edition, entry)}
+            onFocus={() => setFocused(id)} onBlur={() => setFocused(undefined)} aria-pressed={id === selectedId}>
+            {unavailable && <BookCover title={edition.title} author={edition.author} coverUrl={mapCover(edition)} />}
+            <span><strong>{edition.title}</strong><small>{edition.author} · {label}</small></span>
+          </button>;
+        })}
       </div>
-      <div className="map-camera-actions" aria-label="Map view controls" role="group">
-        <button type="button" aria-label="Turn the books left" title="Turn left" onClick={() => turn(-22)}><RotateCcw size={16} /></button>
-        <button type="button" aria-label="Turn the books right" title="Turn right" onClick={() => turn(22)}><RotateCw size={16} /></button>
-        <button type="button" aria-label="Zoom in" title="Zoom in" onClick={() => setZoom(zoomTarget.get() * 1.22)}><Plus size={16} /></button>
-        <button type="button" aria-label="Zoom out" title="Zoom out" onClick={() => setZoom(zoomTarget.get() / 1.22)}><Minus size={16} /></button>
-        <button type="button" aria-label="Recenter" title="Recenter" onClick={recenter}><Focus size={16} /></button>
-        <button type="button" aria-label="Fit to view" title="Fit to view" onClick={resetCamera}><ArrowDownLeft size={16} /></button>
-      </div>
+
+      {engaged && !unavailable && (connection || engaged === rootId) && <div className="map-connection-note" role="status">
+        <span>{connection ? kinds[connection.kind] : "Main book"}</span>
+        <strong>{inspected.title}</strong>
+        <span>{inspected.author}</span>
+        {connection && <p>{connection.reason}</p>}
+        {inspected.readBy?.length ? <p>Read by {inspected.readBy.join(" and ")}</p> : null}
+      </div>}
+      {!unavailable && <div className="map-camera-actions" aria-label="Map view controls" role="group">
+        {!reduced && items.length > 0 && <button type="button" aria-label={playing ? "Pause orbits" : "Resume orbits"} title={playing ? "Pause orbits" : "Resume orbits"} onClick={() => setPlaying(!playing)}>{playing ? <Pause size={16} /> : <Play size={16} />}</button>}
+        <button type="button" aria-label="Turn the books left" title="Turn left" onClick={() => scene.current?.turn(-Math.PI / 5)}><RotateCcw size={16} /></button>
+        <button type="button" aria-label="Turn the books right" title="Turn right" onClick={() => scene.current?.turn(Math.PI / 5)}><RotateCw size={16} /></button>
+        <button type="button" aria-label="Zoom out" title="Zoom out" onClick={() => scene.current?.zoom(1 / 1.16)}><Minus size={16} /></button>
+        <button type="button" aria-label="Zoom in" title="Zoom in" onClick={() => scene.current?.zoom(1.16)}><Plus size={16} /></button>
+        <button type="button" aria-label="Reset view" title="Reset view" onClick={() => scene.current?.reset()}><Focus size={16} /></button>
+      </div>}
     </div>
   );
 }

@@ -9,7 +9,7 @@ export function visibleConnections(all: Connection[], enabled: Kind | "all", exp
   for (let round = 0; visible.length < maximum; round += 1) {
     const matching = buckets.flatMap((items) => {
       const entry = items[round];
-      return entry && (enabled !== "all" || round < 3 || expanded.includes(entry.kind)) ? [entry] : [];
+      return entry ? [entry] : [];
     });
     if (!matching.length) break;
     visible.push(...matching.slice(0, maximum - visible.length));
@@ -17,42 +17,31 @@ export function visibleConnections(all: Connection[], enabled: Kind | "all", exp
   return visible;
 }
 
-export function bookMapLayout(items: Connection[], mobile: boolean) {
-  const width = mobile ? 470 : 1100;
-  const height = mobile ? 550 : 560;
-  const cover = mobile ? 58 : 74;
-  const main = mobile ? 104 : 134;
-  const cx = width / 2;
-  const cy = height / 2;
-  const boxes = [{ x: cx, y: cy, w: main + 22, h: main * 1.5 + 24 }];
-  const nodes: { entry: Connection; id: string; x: number; y: number }[] = [];
-  const groups = order.map((kind) => items.filter((entry) => entry.kind === kind)).filter((group) => group.length);
-  const w = cover + 15;
-  const h = cover * 1.5 + 15;
-  let offset = 0;
-  for (const group of groups) {
-    const angle = -Math.PI / 2 + (offset + (group.length - 1) / 2) / items.length * Math.PI * 2;
-    offset += group.length;
-    group.forEach((entry, i) => {
-      const theta = angle + (i - (group.length - 1) / 2) * Math.min(.42, 5 / items.length);
-      const rx = mobile ? 149 : 275;
-      const ry = mobile ? 166 : 170;
-      const ideal = { x: cx + Math.cos(theta) * rx, y: cy + Math.sin(theta) * ry };
-      let nearest: { x: number; y: number } | undefined;
-      let cost = Infinity;
-      // A small deterministic lattice resolves collisions without a running force simulation.
-      for (let y = h / 2 + 13; y <= height - h / 2 - 13; y += 11) {
-        for (let x = w / 2 + 13; x <= width - w / 2 - 13; x += 11) {
-          const distance = (x - ideal.x) ** 2 + (y - ideal.y) ** 2;
-          if (distance >= cost || boxes.some((box) => Math.abs(x - box.x) < (box.w + w) / 2 && Math.abs(y - box.y) < (box.h + h) / 2)) continue;
-          nearest = { x, y };
-          cost = distance;
-        }
-      }
-      if (!nearest) return;
-      boxes.push({ ...nearest, w, h });
-      nodes.push({ ...nearest, entry, id: mapBookKey(entry.book) });
-    });
-  }
-  return { width, height, cx, cy, cover, main, nodes };
+export const connectionColors: Record<Kind, string> = {
+  author: "#bba0da", authorPopular: "#d48ebc", series: "#e2bc78",
+  genre: "#d98277", theme: "#83bd99", style: "#85b9b6",
+  popular: "#d79f74", shelf: "#9aba77", personal: "#a3a9e2",
+  similar: "#82b6db", catalogue: "#a9a7ab",
+};
+
+export const bookOrbitRadii = [2.49, 3.52, 4.56, 5.56, 6.56];
+
+export function bookMapPositions(connections: Connection[], visible: Connection[]) {
+  // Reserve the same slots when switching filters. Group-only extras can reuse slots
+  // vacated by other groups, keeping each remaining book in its current orbit.
+  const standard = visibleConnections(connections, "all", [], 24);
+  const positions = new Map(standard.map((entry, index) => [mapBookKey(entry.book), index]));
+  const occupied = new Set(visible.map((entry) => positions.get(mapBookKey(entry.book))));
+  let available = 0;
+  return visible.map((entry) => {
+    const id = mapBookKey(entry.book);
+    const existing = positions.get(id);
+    while (occupied.has(available)) available++;
+    const slot = existing ?? available++;
+    const lane = slot % bookOrbitRadii.length;
+    const index = Math.floor(slot / bookOrbitRadii.length);
+    const angle = index * Math.PI * (3 - Math.sqrt(5)) + lane * 1.51 + .84;
+    const speed = .113 * Math.pow(bookOrbitRadii[0] / bookOrbitRadii[lane], 1.28);
+    return { entry, lane, angle, speed };
+  });
 }

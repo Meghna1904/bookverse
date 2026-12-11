@@ -20,7 +20,7 @@ export const kinds = {
   author: "Same author", authorPopular: "Popular by this author", series: "Same series",
   genre: "Related genres", theme: "Shared themes", style: "Shared style tags",
   popular: "Popular in related genres", shelf: "From Our Shelf", personal: "Based on your reading",
-  similar: "Readers also liked",
+  similar: "Readers also liked", catalogue: "Catalogue discovery",
 } as const;
 
 export type Kind = keyof typeof kinds;

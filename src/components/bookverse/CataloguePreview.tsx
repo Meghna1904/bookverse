@@ -1,5 +1,5 @@
 import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
-import { BookCheck, BookOpen, Bookmark, Check, CheckCheck, Loader2, Settings2, Sparkles, Star, Users, X } from "lucide-react";
+import { BookCheck, BookOpen, Bookmark, Check, CheckCheck, ChevronDown, Loader2, Settings2, Sparkles, Star, Users, X } from "lucide-react";
 import { useEffect, useRef, useState, type CSSProperties } from "react";
 import { createPortal } from "react-dom";
 import { useNavigate } from "react-router";
@@ -75,6 +75,7 @@ export function CataloguePreview({ book, origin, readers: givenReaders, myUserId
   const [wishReaders, setWishReaders] = useState<string[]>(myUserId ? [myUserId] : []);
   const [togetherReaders, setTogetherReaders] = useState<string[]>(readers.map((reader) => reader.userId));
   const [busy, setBusy] = useState(false);
+  const [wished, setWished] = useState(Boolean((book as MapBook).wished));
   const [effect, setEffect] = useState<Effect>(null);
   const [editing, setEditing] = useState(false);
   const [expanded, setExpanded] = useState(false);
@@ -99,7 +100,13 @@ export function CataloguePreview({ book, origin, readers: givenReaders, myUserId
     .join(" and ");
   const alreadyRead = readRecords.length > 0 || Boolean((book as MapBook).readBy?.length);
 
-  useEffect(() => { setDraft(shown); setPanel(null); setEditing(false); setExpanded(false); }, [shown]);
+  useEffect(() => {
+    setDraft(shown);
+    setPanel(null);
+    setEditing(false);
+    setExpanded(false);
+    setWished(Boolean((shown as MapBook).wished));
+  }, [shown]);
 
   const readerKey = readers.map((reader) => reader.userId).join("|");
   useEffect(() => {
@@ -179,6 +186,29 @@ export function CataloguePreview({ book, origin, readers: givenReaders, myUserId
   const toggleReader = (list: string[], id: string) =>
     list.includes(id) ? list.filter((value) => value !== id) : [...list, id];
 
+  /** One click, one reader: the fastest way onto the wishlist. */
+  const quickWish = async () => {
+    if (busy) return;
+    if (wished) { toast("This book is already on your wishlist."); return; }
+    if (!myUserId) { setPanel("wishlist"); toast.error("Choose your reader on the PIN login screen first."); return; }
+    if (!draft.title.trim()) { toast.error("Add a title before saving this book."); return; }
+    setBusy(true);
+    try {
+      await addWish({
+        book: bookPayload({ ...draft, title: draft.title.trim(), author: draft.author.trim() || "Unknown author" }),
+        readerIds: [myUserId], priority: "soon", updateBookDetails: true,
+      });
+      setWished(true);
+      setEffect("bookmark");
+      toast.success("Saved to the wishlist.");
+      window.setTimeout(() => setEffect(null), 1000);
+    } catch (error) {
+      toast.error(errorMessage(error));
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const run = async (action: Exclude<Panel, null>) => {
     if (busy) return;
     if (!draft.title.trim()) { toast.error("Add a title before saving this book."); return; }
@@ -192,6 +222,7 @@ export function CataloguePreview({ book, origin, readers: givenReaders, myUserId
     try {
       if (action === "wishlist") {
         await addWish({ book: payload, readerIds, priority, updateBookDetails: true });
+        setWished(true);
         setEffect("bookmark");
         toast.success("Saved to the wishlist.");
         window.setTimeout(close, 820);
@@ -321,7 +352,15 @@ export function CataloguePreview({ book, origin, readers: givenReaders, myUserId
               <BookOpen size={16} /> Start Reading
             </button>
             <div className="cp-secondary">
-              <button type="button" aria-expanded={panel === "wishlist"} onClick={() => setPanel(panel === "wishlist" ? null : "wishlist")} disabled={busy}><Bookmark size={15} /> Add to Wishlist</button>
+              <div className="cp-split">
+                <button type="button" className="cp-wish" aria-pressed={wished} onClick={quickWish} disabled={busy}>
+                  {wished ? <Check size={15} /> : <Bookmark size={15} />}{wished ? "On the wishlist" : "Add to Wishlist"}
+                </button>
+                <button type="button" className="cp-split-more" aria-label="Wishlist options" title="Choose readers and priority"
+                  aria-expanded={panel === "wishlist"} onClick={() => setPanel(panel === "wishlist" ? null : "wishlist")} disabled={busy}>
+                  <ChevronDown size={14} />
+                </button>
+              </div>
               <button type="button" aria-expanded={panel === "together"} onClick={() => setPanel(panel === "together" ? null : "together")} disabled={busy}><Users size={15} /> Read Together</button>
             </div>
             <button type="button" className="cp-tertiary" aria-expanded={panel === "read"} onClick={() => setPanel(panel === "read" ? null : "read")} disabled={busy}><CheckCheck size={14} /> Already Read</button>
